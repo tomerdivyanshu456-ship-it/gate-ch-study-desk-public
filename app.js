@@ -1,7 +1,7 @@
 const app = document.querySelector('#app');
 const storageKey = 'gate-ch-four-subjects-v1';
 const questionNotePrefix = storageKey + ':question-note:';
-let state = {attempts:{},bookmarks:{},drafts:{},mistakes:{},last:''};
+let state = {attempts:{},bookmarks:{},drafts:{},mistakes:{},dueReviews:null,last:''};
 let storageOK = true;
 try {
   state = {...state,...JSON.parse(localStorage.getItem(storageKey))};
@@ -13,23 +13,98 @@ for (const [id,attempt] of Object.entries(state.attempts)) {
   if (needsReview(attempt.status)) state.mistakes[id] = attempt.status;
 }
 
-function recordAttempt(id, status, answer) {
+const reviewIntervals = [2,7];
+const dayMs = 24 * 60 * 60 * 1000;
+
+function queueReview(id,reason,now = Date.now()) {
+  const previous = state.dueReviews[id];
+  state.dueReviews[id] = {reason,streak:0,dueAt:Math.min(previous?.dueAt ?? now,now)};
+}
+
+// Seed the queue once for browsers with attempts from before spaced review.
+if (!state.dueReviews) {
+  state.dueReviews = {};
+  const now = Date.now();
+  for (const [id,reason] of Object.entries(state.mistakes)) {
+    if (state.attempts[id]?.status !== 'Correct') queueReview(id,reason,now);
+  }
+}
+
+function updateReview(id,status,{scheduled,assisted},now = Date.now()) {
+  if (needsReview(status)) {
+    queueReview(id,status,now);
+    return scheduled ? 'This question is due again.' : '';
+  }
+  if (status !== 'Correct' || !scheduled) return '';
+  if (assisted) return 'This question is due again because you used a hint.';
+  const item = state.dueReviews[id];
+  if (!item || item.dueAt > now) return '';
+  const days = reviewIntervals[item.streak];
+  if (days === undefined) {
+    delete state.dueReviews[id];
+    return 'Review complete.';
+  }
+  state.dueReviews[id] = {...item,streak:item.streak+1,dueAt:now+days*dayMs};
+  return `Next review in ${days} days.`;
+}
+
+function trackReviewAttempt(id,hint,scheduled) {
+  let assisted = false;
+  let submitted = false;
+  const checkHint = () => {
+    if (submitted || assisted || !hint?.open) return;
+    assisted = true;
+    queueReview(id,'Hint used');
+    save();
+  };
+  if (hint) hint.ontoggle = checkHint;
+  return () => {
+    checkHint();
+    submitted = true;
+    return {scheduled,assisted};
+  };
+}
+
+function recordAttempt(id, status, answer, review = {}) {
   if (needsReview(status)) state.mistakes[id] = status;
   state.attempts[id] = {status,answer};
   state.drafts[id] = answer;
   state.last = id;
+  const message = updateReview(id,status,review);
   save();
+  return message;
+}
+
+function reviewQuestion(id,scheduled = false) {
+  const official = questions.find(q => q.id === id);
+  const q = official ?? archive.find(q => archiveId(q) === id);
+  if (!q) return null;
+  const title = `${q.year ?? 'Undated'} · Q${official ? q.no : q.num} · ${topics[q.topic]?.name ?? 'Topic pending'}`;
+  const route = official ? 'practice?retry='+id : 'archived/'+id+'?subject='+q.subject+'&retry=1';
+  return {title,route:route+(scheduled ? '&review=1' : '')};
+}
+
+function dueReviewPage() {
+  const now = Date.now();
+  const entries = Object.entries(state.dueReviews).flatMap(([id,item]) => {
+    const question = reviewQuestion(id,true);
+    return question ? [{...question,...item}] : [];
+  }).sort((a,b)=>a.dueAt-b.dueAt);
+  const due = entries.filter(item=>item.dueAt<=now);
+  const later = entries.filter(item=>item.dueAt>now);
+  const rows = (items,ready) => `<ul class="archive-list">${items.map(item=>`<li><h3>${item.title}</h3>
+    <p>${item.streak ? `${item.streak} of 3 correct retries without a hint` : escaped(item.reason)}${ready ? '' : ' · '+new Date(item.dueAt).toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'})}</p>
+    ${ready ? button(item.route,'Retry question',true) : ''}</li>`).join('')}</ul>`;
+  return `<h1>Due for review</h1><p>Incorrect, skipped, and hint-assisted questions appear here. A correct retry without a hint schedules another review in 2 days, then 7 days. The third correct retry completes the review.</p>
+    <section><h2>Due now (${due.length})</h2>${due.length ? rows(due,true) : '<p>No questions are due right now.</p>'}</section>
+    ${later.length ? `<section><h2>Upcoming (${later.length})</h2>${rows(later,false)}</section>` : ''}
+    <p>${button('review','Review mistakes',true)}</p>`;
 }
 
 function reviewPage() {
   const cards = Object.entries(state.mistakes).flatMap(([id,reason]) => {
-    const official = questions.find(q => q.id === id);
-    const historical = official ? undefined : archive.find(q => archiveId(q) === id);
-    const q = official ?? historical;
-    if (!q) return [];
-    const title = `${q.year ?? 'Undated'} · Q${official ? q.no : q.num} · ${(topics[q.topic]?.name ?? "Topic pending")}`;
-    const route = official ? 'practice?retry='+id : 'archived/'+id+'?subject='+q.subject+'&retry=1';
-    return [{title,route,reason,corrected:state.attempts[id]?.status === 'Correct'}];
+    const question = reviewQuestion(id);
+    return question ? [{...question,reason,corrected:state.attempts[id]?.status === 'Correct'}] : [];
   });
   const group = (title,items,empty) => `<section><h2>${title} (${items.length})</h2>
     ${items.length ? `<ul class="archive-list">${items.map(item => `<li><h3>${item.title}</h3><p>${item.reason}</p>
@@ -47,7 +122,7 @@ function save() {
   }
 }
 
-function questionNote(id) {
+function questionNote(id,collapsed = false) {
   let note = '';
   let status = '';
   try {
@@ -56,7 +131,7 @@ function questionNote(id) {
   } catch {
     status = 'Browser storage is unavailable.';
   }
-  return `<details class="question-note"${note ? ' open' : ''}>
+  return `<details class="question-note"${note && !collapsed ? ' open' : ''}>
     <summary>Personal note</summary>
     <label>What did you miss or want to remember?
       <textarea data-question-note="${escaped(id)}" rows="3" placeholder="E.g. Use the outlet concentration in the CSTR rate law.">
@@ -331,7 +406,7 @@ function grade(q,answer) {
   return answer.length === q.key.length && q.key.every(letter => answer.includes(letter));
 }
 
-function questionCard(q,paper,retry = false) {
+function questionCard(q,paper,{retry = false,scheduled = false} = {}) {
   const attempt = state.attempts[q.id];
   const emptyAnswer = q.type === 'NAT' ? '' : [];
   const choice = retry ? emptyAnswer : state.drafts[q.id] ?? attempt?.answer ?? emptyAnswer;
@@ -341,7 +416,8 @@ function questionCard(q,paper,retry = false) {
   entry.innerHTML = `<div class="eyebrow">${q.year} · Session ${q.session} · Q${q.no} · ${q.type} · ${q.marks} mark${q.marks === 1 ? '' : 's'} · Adaptation</div>
     <h2>${topics[q.topic].name}</h2><p>${q.prompt}</p>
     ${q.figure ? `<img class="practice-figure" src="${escaped(q.figure.src)}" alt="${escaped(q.figure.alt)}" loading="lazy">` : ''}
-    ${questionNote(q.id)}
+    ${questionNote(q.id,scheduled)}
+    ${paper ? '' : `<details data-review-hint><summary>Hint</summary><p>${q.hint}</p></details>`}
     <form><fieldset><legend>${q.type === 'MSQ' ? 'Select all applicable options' : 'Your answer'}</legend>
     ${q.type === 'NAT' ? '<input type="text" inputmode="decimal" name="answer" aria-label="Numerical answer" autocomplete="off">' :
       q.options.map((opt,i) => {
@@ -354,6 +430,7 @@ function questionCard(q,paper,retry = false) {
     <div data-reveal></div>
     <p class="muted"><a href="#lesson/${q.topic}">Lesson</a> · ${link(source(q.year).paper+'#page='+q.page,'Original question')} · ${link(source(q.year).key,'Official key')}</p>`;
   const form = entry.querySelector('form');
+  const review = trackReviewAttempt(q.id,entry.querySelector('[data-review-hint]'),scheduled);
   if (q.type === 'NAT') form.elements.answer.value = choice;
   const answer = () => {
     const data = new FormData(form);
@@ -361,13 +438,13 @@ function questionCard(q,paper,retry = false) {
   };
   const reveal = () => {
     const current = state.attempts[q.id];
-    entry.querySelector('[data-reveal]').innerHTML = current ? `<details><summary>Hint</summary><p>${q.hint}</p></details>
+    entry.querySelector('[data-reveal]').innerHTML = current ? `${paper ? `<details><summary>Hint</summary><p>${q.hint}</p></details>` : ''}
       <details><summary>Answer and worked solution</summary>
       <p><strong>Official key</strong> ${q.type === 'NAT' ? q.key.map(([lo,hi]) => lo === hi ? lo : lo+' to '+hi).join(' or ') : q.key.join(', ')}</p><p>${q.solution}</p></details>` : '';
   };
   const record = (status,response) => {
-    recordAttempt(q.id,status,response);
-    entry.querySelector('[data-feedback]').textContent = status;
+    const message = recordAttempt(q.id,status,response,review());
+    entry.querySelector('[data-feedback]').textContent = message ? `${status}. ${message}` : status;
     reveal();
     if (paper) updateScore(q.year);
   };
@@ -407,8 +484,9 @@ function updateScore(year) {
 function practice(filters,paperYear) {
   const retry = questions.find(q => q.id === filters.get('retry'));
   if (retry) {
-    app.insertAdjacentHTML('beforeend', `<h1>Retry question</h1><p>${button('review','Back to Review mistakes',true)}</p>`);
-    app.append(questionCard(retry,false,true));
+    const scheduled = filters.get('review') === '1';
+    app.insertAdjacentHTML('beforeend', `<h1>Retry question</h1><p>${scheduled ? button('due','Back to Due for review',true) : button('review','Back to Review mistakes',true)}</p>`);
+    app.append(questionCard(retry,false,{retry:true,scheduled}));
     return;
   }
   const paper = Boolean(paperYear);
@@ -423,7 +501,7 @@ function practice(filters,paperYear) {
   }).sort((a,b) => b.year-a.year || a.no-b.no);
   app.insertAdjacentHTML('beforeend',paper ?
     `<h1>${paperYear} CH</h1><p class="notice">${set.length} of 65 questions in master-paper order. MCQ errors lose one-third of the item’s marks. MSQ and NAT errors score zero.</p><p id="paper-score" role="status"></p>` :
-    `<h1>Question practice</h1><p class="muted">Submit an answer or skip an item to unlock its hint and worked solution.</p>
+    `<h1>Question practice</h1><p class="muted">Submit an answer or skip an item to unlock its worked solution.</p>
     <form class="filters">
       ${select('subject','Subject',Object.entries(subjects).map(([id,[name]]) => [id,name]),filters)}
       ${topicSelect(filters)}
@@ -444,7 +522,8 @@ function render() {
   const [path,query] = route.split('?');
   const [page,id] = path.split('/');
   const filters = clearMismatchedTopic(new URLSearchParams(query));
-  const menu = {notes:'notes',full:'notes',practice:'practice',review:'review',archive:'archive',archived:'archive',paper:'papers',papers:'papers',coverage:'coverage'}[page] ?? 'home';
+  const menu = (filters.get('review') === '1' && (page === 'practice' || page === 'archived')) ? 'due' :
+    ({notes:'notes',full:'notes',practice:'practice',review:'review',due:'due',archive:'archive',archived:'archive',paper:'papers',papers:'papers',coverage:'coverage'}[page] ?? 'home');
   document.querySelectorAll('nav a').forEach(a => {
     if (a.hash === '#'+menu) a.setAttribute('aria-current','page');
     else a.removeAttribute('aria-current');
@@ -463,6 +542,7 @@ function render() {
     else if (page === 'coverage') html = fullCoverage();
     else if (page === 'notes') html = notesIndex();
     else if (page === 'review') html = reviewPage();
+    else if (page === 'due') html = dueReviewPage();
     else if (page === 'papers') html = papers();
     else html = home();
     app.insertAdjacentHTML('beforeend',html);

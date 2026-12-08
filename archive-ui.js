@@ -72,8 +72,10 @@ function archiveQuestionNavigation(q, filters) {
 function archived(q, filters = new URLSearchParams({subject:q.subject})) {
   const id=archiveId(q);
   const retry = filters.get('retry') === '1';
+  const scheduled = retry && filters.get('review') === '1';
   filters = new URLSearchParams(filters);
   filters.delete('retry');
+  filters.delete('review');
   const solution = historicalSolutions[id];
   const counterpartSolution = q.counterpart && historicalSolutions[q.counterpart];
   const hint = solution?.[0] ?? q.hint ?? counterpartSolution?.[0] ?? (topics[q.topic] ? 'Start with the governing relation from '+topics[q.topic].name+'. Identify what the question holds fixed and what it asks you to find.' : '');
@@ -83,9 +85,10 @@ function archived(q, filters = new URLSearchParams({subject:q.subject})) {
   const keyLabel=q.keyPage?link(pdf+'#page='+q.keyPage,'Compilation key page'): 'Compilation key pages';
   const declared = archiveSource(q);
   const ambiguous = archive.filter(item=>item.id===q.id).length>1;
+  const navigation = scheduled ? '' : `<div data-historical-nav>${archiveQuestionNavigation(q,filters)}</div>`;
   app.insertAdjacentHTML('beforeend',`
-    <div data-historical-nav>${archiveQuestionNavigation(q,filters)}</div>
-    ${retry ? `<p>${button('review','Back to Review mistakes',true)}</p>` : ''}
+    ${navigation}
+    ${retry ? `<p>${scheduled ? button('due','Back to Due for review',true) : button('review','Back to Review mistakes',true)}</p>` : ''}
     <div class="eyebrow">${subjects[q.subject][0]} · ${q.year??'Undated bank'} · ${q.kind}${q.marks ? ' · '+q.marks+(q.marks===1?' mark':' marks') : ''}</div>
     <h1>Compilation question ${q.num}</h1>
     <p>${q.sourcePage ? 'Supplied scan page '+q.sourcePage : 'PDF page '+q.page}${q.page===q.end?'':' onward'} · ${topics[q.topic]?`<a href="#lesson/${q.topic}">${topics[q.topic].name}</a>`:'Topic pending'}</p>
@@ -97,17 +100,18 @@ function archived(q, filters = new URLSearchParams({subject:q.subject})) {
       : Array.from({length:Math.min(q.end,declared.keyStart-1)-q.page+1},(_,offset)=>`<a href="${pdf}#page=${q.page+offset}" target="_blank" rel="noopener"><img class="archive-page" src="pages/${q.subject}/${q.page+offset}.jpg" alt="Original PDF page ${q.page+offset}. Open the source for selectable text."></a>`).join('')}
     ${q.sourceDetail ? `<p class="notice">${escaped(q.sourceDetail)} ${link(q.paperUrl,'Question paper reference')}</p>` : ''}
     ${q.scopeNote ? `<p class="notice">${escaped(q.scopeNote)}</p>` : ''}
-    ${questionNote(id)}
+    ${questionNote(id,scheduled)}
     <form id="historical-answer" class="card">
       <label>Your answer<textarea name="draft" rows="3" placeholder="Enter an option, number or written answer"></textarea></label>
       <div class="actions"><button>Record attempt</button><button class="secondary" type="button" data-record="Skipped">Skip</button>
       <button class="secondary" type="button" data-bookmark aria-pressed="${Boolean(state.bookmarks[id])}">${state.bookmarks[id]?'Bookmarked':'Bookmark'}</button></div>
       <p role="status">${retry ? 'Retry in progress' : archiveStatus(q)}</p>
-      ${hint && !retry ? `<details><summary>Hint</summary><p>${escaped(hint)}</p></details>` : ''}
+      ${hint && (!retry || scheduled) ? `<details data-review-hint><summary>Hint</summary><p>${escaped(hint)}</p></details>` : ''}
       <div data-key></div>
     </form>
-    <div data-historical-nav>${archiveQuestionNavigation(q,filters)}</div>`);
+    ${scheduled ? `<p>${button('due','Back to Due for review',true)}</p>` : navigation}`);
   const form=app.querySelector('#historical-answer');
+  const review = trackReviewAttempt(id,form.querySelector('[data-review-hint]'),scheduled);
   form.elements.draft.value=retry ? '' : state.drafts[id] ?? state.attempts[id]?.answer ?? '';
   const track = () => {state.last=id;save();};
   const refreshNavigation = () => {
@@ -135,8 +139,8 @@ function archived(q, filters = new URLSearchParams({subject:q.subject})) {
     panel.querySelectorAll('[data-self]').forEach(btn=> btn.onclick=()=>record(btn.dataset.self,false));
   };
   const record=(status,redraw=true)=>{
-    recordAttempt(id,status,form.elements.draft.value);
-    form.querySelector('[role=status]').textContent=status;
+    const message = recordAttempt(id,status,form.elements.draft.value,review());
+    form.querySelector('[role=status]').textContent=message ? `${status}. ${message}` : status;
     refreshNavigation();
     if(redraw) reveal();
   };
