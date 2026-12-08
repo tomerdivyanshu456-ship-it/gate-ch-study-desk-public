@@ -36,7 +36,7 @@ function archiveView(filters) {
     <form class="filters">
     ${select('subject','Subject',Object.entries(subjects).map(([id,[name]])=>[id,name]),filters)}
     ${select('collection','Collection',[['topicwise','GATE Academy topicwise PDF'],['individual','Separate subject PDFs']],filters)}
-    ${select('topic','Topic',Object.entries(topics).map(([id,t])=>[id,t.name]),filters)}
+    ${topicSelect(filters)}
     ${select('year','Year',[...years.map(y=>[y,y]),['undated','Undated']],filters)}
     ${select('type','Format',['MCQ','MSQ','Numeric','Options','Open'].map(t=>[t,t]),filters)}
     ${select('solution','Solutions',[['worked','Worked solution available'],['pending','Worked solution pending']],filters)}
@@ -49,8 +49,7 @@ function archiveView(filters) {
       <p>${escaped(q.prompt)}</p></li>`).join('')}</ul>
     <div class="actions">${page>1?button(go(page-1),'Previous page',true):''}${page*30<results.length?button(go(page+1),'Next page',true):''}</div>`);
   app.querySelector('.filters').onchange = event => {
-    const params=new URLSearchParams();
-    for (const [name,value] of new FormData(event.currentTarget)) if(value) params.set(name,value);
+    const params=questionFilterParams(event.currentTarget);
     location.hash='archive?'+params;
   };
 }

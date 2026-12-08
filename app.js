@@ -209,6 +209,27 @@ function select(name,label,options,filters) {
     ${options.map(([value,title]) => `<option value="${value}" ${String(value) === selected ? 'selected' : ''}>${title}</option>`).join('')}</select></label>`;
 }
 
+function topicSelect(filters) {
+  const subject = filters.get('subject');
+  const options = Object.entries(topics)
+    .filter(([, topic]) => !subject || topic.subject === subject)
+    .map(([id, topic]) => [id, topic.name]);
+  return select('topic','Topic',options,filters);
+}
+
+function clearMismatchedTopic(filters) {
+  const subject = filters.get('subject');
+  const topic = filters.get('topic');
+  if (subject && topic && topics[topic]?.subject !== subject) filters.delete('topic');
+  return filters;
+}
+
+function questionFilterParams(form) {
+  const params = new URLSearchParams();
+  for (const [name,value] of new FormData(form)) if (value) params.set(name,value);
+  return clearMismatchedTopic(params);
+}
+
 function grade(q,answer) {
   if (q.type === 'NAT') {
     if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(answer.trim())) return null;
@@ -314,15 +335,14 @@ function practice(filters,paperYear) {
     `<h1>Question practice</h1><p class="muted">Submit an answer or skip an item to unlock its hint and worked solution.</p>
     <form class="filters">
       ${select('subject','Subject',Object.entries(subjects).map(([id,[name]]) => [id,name]),filters)}
-      ${select('topic','Topic',Object.entries(topics).map(([id,t]) => [id,t.name]),filters)}
+      ${topicSelect(filters)}
       ${select('year','Year',[[2026,2026],[2025,2025]],filters)}
       ${select('type','Format',['MCQ','MSQ','NAT'].map(x => [x,x]),filters)}
       ${select('status','Status',['Unattempted','Correct','Incorrect','Skipped','Bookmarked'].map(x => [x,x]),filters)}
     </form><p>${set.length} matching question${set.length === 1 ? '' : 's'}</p>`);
   if (paper) updateScore(paperYear);
   else app.querySelector('.filters').onchange = event => {
-    const params = new URLSearchParams();
-    for (const [name,value] of new FormData(event.currentTarget)) if (value) params.set(name,value);
+    const params = questionFilterParams(event.currentTarget);
     location.hash = 'practice'+(params.size ? '?'+params : '');
   };
   set.forEach(q => app.append(questionCard(q,paper)));
@@ -332,15 +352,16 @@ function render() {
   const [route,anchor] = location.hash.slice(1).split('#');
   const [path,query] = route.split('?');
   const [page,id] = path.split('/');
+  const filters = clearMismatchedTopic(new URLSearchParams(query));
   const menu = {notes:'notes',full:'notes',practice:'practice',review:'review',archive:'archive',archived:'archive',paper:'papers',papers:'papers',coverage:'coverage'}[page] ?? 'home';
   document.querySelectorAll('nav a').forEach(a => {
     if (a.hash === '#'+menu) a.setAttribute('aria-current','page');
     else a.removeAttribute('aria-current');
   });
   app.innerHTML = `<p id="storage-warning" class="notice" role="status" ${storageOK ? 'hidden' : ''}>Browser storage is unavailable. Progress may be lost when this page closes.</p>`;
-  if (page === 'practice') practice(new URLSearchParams(query));
-  else if (page === 'archive') archiveView(new URLSearchParams(query));
-  else if (page === 'archived' && archive.some(q=>archiveId(q)===id)) archived(archive.find(q=>archiveId(q)===id),query === undefined ? undefined : new URLSearchParams(query));
+  if (page === 'practice') practice(filters);
+  else if (page === 'archive') archiveView(filters);
+  else if (page === 'archived' && archive.some(q=>archiveId(q)===id)) archived(archive.find(q=>archiveId(q)===id),query === undefined ? undefined : filters);
   else if (page === 'paper' && [2025,2026].includes(Number(id))) practice(new URLSearchParams(),Number(id));
   else {
     let html;
