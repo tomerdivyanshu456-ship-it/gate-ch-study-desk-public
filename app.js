@@ -144,17 +144,19 @@ function lesson(id) {
 
 function expandedTopicNotes(id, guide) {
   const topic = topics[id];
+  const summaryHeading = ['ct','ga'].includes(topic.subject) ? 'Key ideas' : 'Key equations';
   const links = (title,items) => items.length ? `<section><h2>${title}</h2>
-    <ul>${items.map(([key,reason]) => `<li><a href="#topic/${key}">${topics[key].name}</a>. ${escaped(reason)}</li>`).join('')}</ul></section>` : '';
+    <ul>${items.map(([key,reason]) => `<li><a href="#topic/${key}">${topics[key].name}</a>${reason ? '. '+escaped(reason) : ''}</li>`).join('')}</ul></section>` : '';
   return `<div class="reading"><div class="eyebrow">Topic notes</div>
     <p><a href="#subject/${topic.subject}">${subjects[topic.subject][0]}</a></p>
     <h1>${topic.name}</h1><p>${topic.intro}</p>
     ${links('Prerequisites',guide.prerequisites)}
-    <section><h2>Key equations</h2><p class="formula">${topic.formula}</p><p>${topic.units}</p></section>
+    <section><h2>${summaryHeading}</h2><p class="formula">${topic.formula}</p><p>${topic.units}</p></section>
     <section><h2>How to solve the common question types</h2>
       ${guide.methods.map(([title,method])=>section(escaped(title),escaped(method))).join('')}
     </section>
     <section><h2>Worked examples</h2>
+      ${guide.foundationExample ? `<article class="card"><h3>Core example</h3><p>${escaped(guide.foundationExample)}</p></article>` : ''}
       ${guide.examples.map(([title,prompt,steps]) => `<article class="card"><h3>${escaped(title)}</h3>
         <p>${escaped(prompt)}</p><ol>${steps.map(step=>`<li>${escaped(step)}</li>`).join('')}</ol></article>`).join('')}
     </section>
@@ -164,20 +166,39 @@ function expandedTopicNotes(id, guide) {
   </div>`;
 }
 
+function practiceTopicGuide(id) {
+  const topic = topics[id];
+  const example = topicPracticeGuides[topic.subject]?.[id];
+  if (!example) return creTopicGuides[id];
+
+  const [method,prompt,steps] = example;
+  const prerequisites = new Map(topic.prerequisites.map(key => [key,'']));
+  for (const [key,reason] of crossSubjectPrerequisites[id] ?? []) prerequisites.set(key,reason);
+  const methods = [['Set up the problem',method]];
+  if (![topic.intro,topic.formula,method].includes(topic.principle)) {
+    methods.push(['Principles and assumptions',topic.principle]);
+  }
+  if (![topic.basic,topic.intro,topic.principle,method].includes(topic.pattern)) {
+    methods.push(['When to use this method',topic.pattern]);
+  }
+  return {
+    prerequisites:[...prerequisites],
+    methods,
+    foundationExample:topic.worked,
+    examples:[['Apply the method',prompt,steps]],
+    checks:topic.trap
+  };
+}
+
 function notes(mode,id) {
   if (mode === 'full') return fullSubjectNotes(id);
-  const single = mode === 'topic';
-  if (single && Object.hasOwn(creTopicGuides,id)) return expandedTopicNotes(id,creTopicGuides[id]);
-  const selected = single ? [[id,topics[id]]] : subjectTopics(id);
-  const title = single ? topics[id].name : subjects[id][0];
-  const titleByMode = {topic:'Topic notes',full:'Full subject notes',short:'Short subject notes'};
-  return `<div class="reading"><div class="eyebrow">${titleByMode[mode]}</div><h1>${title}</h1>
-    ${mode === 'short' && id === 'cre' ? `<div class="actions">${creNotebookLink('short','Open handwritten short notes')}</div>` :
-      mode === 'short' && revisionPdfs[id] ? `<div class="actions">${revisionLink(id)}</div>` : ''}
+  if (mode === 'topic') return expandedTopicNotes(id,practiceTopicGuide(id));
+  const selected = subjectTopics(id);
+  return `<div class="reading"><div class="eyebrow">Short subject notes</div><h1>${subjects[id][0]}</h1>
+    ${id === 'cre' ? `<div class="actions">${creNotebookLink('short','Open handwritten short notes')}</div>` :
+      revisionPdfs[id] ? `<div class="actions">${revisionLink(id)}</div>` : ''}
     ${selected.map(([key,t]) => `<article><h2>${t.name}</h2>
-      ${single ? `<p>${t.intro}</p>` : ''}
       <p class="formula">${t.formula}</p>
-      ${mode === 'short' ? '' : `<p>${t.units}</p>`}
       <p><strong>Use for</strong> ${t.pattern}</p><p><strong>Watch for</strong> ${t.trap}</p>
       <div class="actions">${button('lesson/'+key,'Lesson',true)}${button('archive?topic='+key,'Historical practice',true)}${button('practice?topic='+key,'Official-key practice',true)}</div></article>`).join('')}
     ${selected.length ? '' : '<p>Notes pending.</p>'}</div>`;
