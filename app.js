@@ -85,15 +85,19 @@ app.oninput = event => {
 
 const button = (path,label,secondary = false) => `<a class="button ${secondary ? 'secondary' : ''}" href="#${path}">${label}</a>`;
 const link = (url,label) => `<a href="${url}" target="_blank" rel="noopener">${label}</a>`;
+const extraStudyTopics = new Set(['mo-beds','mo-convey','econ-project','ct-materials']);
+
+function syllabusTopicKeys(subject) {
+  return [...new Set(syllabusNotes[subject].flatMap(([,keys]) => keys))]
+    .filter(key => !extraStudyTopics.has(key));
+}
+
 function subjectTopics(subject) {
-  const ordered = new Map();
-  function add(id, topic) {
-    if (ordered.has(id) || topic.subject !== subject) return;
-    for (const key of topic.prerequisites) add(key, topics[key]);
-    ordered.set(id, topic);
+  const ordered = new Set(syllabusTopicKeys(subject));
+  for (const [id,topic] of Object.entries(topics)) {
+    if (topic.subject === subject) ordered.add(id);
   }
-  for (const [id,topic] of Object.entries(topics)) add(id,topic);
-  return [...ordered];
+  return [...ordered].map(id => [id,topics[id]]);
 }
 const topicQuestions = id => questions.filter(q => q.topic === id || q.tags.includes(id));
 const source = year => yearSources.find(record => record.year === year);
@@ -105,22 +109,27 @@ function home() {
   const previous = archive.find(q => archiveId(q) === state.last);
   return `<div class="hero"><div class="eyebrow">OFFLINE STUDY DESK</div><h1>GATE Chemical Engineering</h1>
     <p>Study the GATE CH syllabus, Engineering Mathematics, and General Aptitude. Read the supplied historical banks or practise recent questions with official-key grading.</p>
-    <div class="actions">${button('lesson/rtd','Study residence time distribution')}
+    <div class="actions">${button('subject/math','Study Engineering Mathematics')}
       ${last ? button('practice?year='+last.year+'#q-'+last.id,'Resume practice') : previous ? button('archived/'+archiveId(previous),'Resume practice') : button('archive','Historical question bank')}</div></div>
     <div class="metrics"><div><strong>1990–2026</strong>Indexed exam years and supplements</div><div><strong>${archive.length}</strong>Supplied-source entries</div>
       <div><strong>${attempted}</strong>Unique questions attempted</div></div>
-    <h2>Subjects</h2><div class="grid">${Object.entries(subjects).map(([id,[name,gaps]]) => {
+    <h2>Subjects</h2><div class="grid">${Object.entries(notesSubjects).map(([id,name]) => {
       const count = subjectTopics(id).length;
       return `<article><h3>${name}</h3><p class="muted">${count ? count+' available topic'+(count === 1 ? '' : 's') : 'Lessons pending'}</p>
-        ${count ? button('subject/'+id,'Open subject',true) : `<p>${gaps} pending.</p>`}</article>`;
+        ${count ? button('subject/'+id,'Open subject',true) : ''}</article>`;
     }).join('')}</div>`;
 }
 
 function subject(id) {
+  const lessons = subjectTopics(id);
+  const syllabusCount = syllabusTopicKeys(id).length;
+  const cards = list => `<div class="grid">${list.map(([key,t]) => `<article><h2>${t.name}</h2>
+    <p>${topicQuestions(key).length} official-key · ${archive.filter(q=>q.topic===key).length} primary historical</p>
+    <div class="actions">${button('lesson/'+key,'Lesson')}${button('topic/'+key,'Topic notes',true)}</div></article>`).join('')}</div>`;
   return `<h1>${subjects[id][0]}</h1><p class="notice">Historical counts use the primary topic for each source entry. Some questions appear in both collections. Related questions can also appear in topic practice.</p>
     <div class="actions">${button('full/'+id,'Full subject notes',true)}${button('short/'+id,'Short subject notes',true)}${button('practice?subject='+id,'Official-key practice',true)}${button('archive?subject='+id,'Historical practice',true)}</div>
-    <div class="grid">${subjectTopics(id).map(([key,t]) => `<article><h2>${t.name}</h2><p>${topicQuestions(key).length} official-key · ${archive.filter(q=>q.topic===key).length} primary historical</p>
-    <div class="actions">${button('lesson/'+key,'Lesson')}${button('topic/'+key,'Topic notes',true)}</div></article>`).join('') || '<p>Lessons pending.</p>'}</div>`;
+    ${cards(lessons.slice(0,syllabusCount))}
+    ${lessons.length > syllabusCount ? '<h2>Additional study topics</h2>'+cards(lessons.slice(syllabusCount)) : ''}`;
 }
 
 function lesson(id) {
