@@ -142,9 +142,32 @@ function lesson(id) {
     ${section('Common errors',t.trap)}${t.pattern === t.basic ? '' : section('When to use the method',t.pattern)}</div>`;
 }
 
+function expandedTopicNotes(id, guide) {
+  const topic = topics[id];
+  const links = (title,items) => items.length ? `<section><h2>${title}</h2>
+    <ul>${items.map(([key,reason]) => `<li><a href="#topic/${key}">${topics[key].name}</a>. ${escaped(reason)}</li>`).join('')}</ul></section>` : '';
+  return `<div class="reading"><div class="eyebrow">Topic notes</div>
+    <p><a href="#subject/${topic.subject}">${subjects[topic.subject][0]}</a></p>
+    <h1>${topic.name}</h1><p>${topic.intro}</p>
+    ${links('Prerequisites',guide.prerequisites)}
+    <section><h2>Key equations</h2><p class="formula">${topic.formula}</p><p>${topic.units}</p></section>
+    <section><h2>How to solve the common question types</h2>
+      ${guide.methods.map(([title,method])=>section(escaped(title),escaped(method))).join('')}
+    </section>
+    <section><h2>Worked examples</h2>
+      ${guide.examples.map(([title,prompt,steps]) => `<article class="card"><h3>${escaped(title)}</h3>
+        <p>${escaped(prompt)}</p><ol>${steps.map(step=>`<li>${escaped(step)}</li>`).join('')}</ol></article>`).join('')}
+    </section>
+    <section><h2>Common mistakes</h2><p>${escaped(guide.checks)}</p></section>
+    ${links('Related topic notes',guide.related ?? [])}
+    <div class="actions">${button('archive?topic='+id,'Historical practice')}${button('practice?topic='+id,'Official-key practice',true)}${button('lesson/'+id,'Lesson',true)}</div>
+  </div>`;
+}
+
 function notes(mode,id) {
   if (mode === 'full') return fullSubjectNotes(id);
   const single = mode === 'topic';
+  if (single && Object.hasOwn(creTopicGuides,id)) return expandedTopicNotes(id,creTopicGuides[id]);
   const selected = single ? [[id,topics[id]]] : subjectTopics(id);
   const title = single ? topics[id].name : subjects[id][0];
   const titleByMode = {topic:'Topic notes',full:'Full subject notes',short:'Short subject notes'};
