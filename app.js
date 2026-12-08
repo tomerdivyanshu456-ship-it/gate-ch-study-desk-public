@@ -1,0 +1,364 @@
+const app = document.querySelector('#app');
+const storageKey = 'gate-ch-four-subjects-v1';
+let state = {attempts:{},bookmarks:{},drafts:{},mistakes:{},last:''};
+let storageOK = true;
+try {
+  state = {...state,...JSON.parse(localStorage.getItem(storageKey))};
+} catch { storageOK = false; }
+
+const needsReview = status => status === 'Incorrect' || status === 'Skipped';
+// Earlier versions stored the latest attempt only. Import any active mistakes.
+for (const [id,attempt] of Object.entries(state.attempts)) {
+  if (needsReview(attempt.status)) state.mistakes[id] = attempt.status;
+}
+
+function recordAttempt(id, status, answer) {
+  if (needsReview(status)) state.mistakes[id] = status;
+  state.attempts[id] = {status,answer};
+  state.drafts[id] = answer;
+  state.last = id;
+  save();
+}
+
+function reviewPage() {
+  const cards = Object.entries(state.mistakes).flatMap(([id,reason]) => {
+    const official = questions.find(q => q.id === id);
+    const historical = official ? undefined : archive.find(q => archiveId(q) === id);
+    const q = official ?? historical;
+    if (!q) return [];
+    const title = `${q.year ?? 'Undated'} · Q${official ? q.no : q.num} · ${(topics[q.topic]?.name ?? "Topic pending")}`;
+    const route = official ? 'practice?retry='+id : 'archived/'+id+'?subject='+q.subject+'&retry=1';
+    return [{title,route,reason,corrected:state.attempts[id]?.status === 'Correct'}];
+  });
+  const group = (title,items,empty) => `<section><h2>${title} (${items.length})</h2>
+    ${items.length ? `<ul class="archive-list">${items.map(item => `<li><h3>${item.title}</h3><p>${item.reason}</p>
+      ${button(item.route,'Retry question',true)}</li>`).join('')}</ul>` : `<p>${empty}</p>`}</section>`;
+  return `<h1>Review mistakes</h1><p>Retry incorrect or skipped questions with the previous answer hidden.</p>
+    ${group('To review',cards.filter(item=>!item.corrected),'Incorrect and skipped questions will appear here.')}
+    ${group('Corrected',cards.filter(item=>item.corrected),'Questions move here after you solve them correctly.')}`;
+}
+
+function save() {
+  try { localStorage.setItem(storageKey, JSON.stringify(state)); }
+  catch {
+    storageOK = false;
+    document.querySelector('#storage-warning').hidden = false;
+  }
+}
+
+const button = (path,label,secondary = false) => `<a class="button ${secondary ? 'secondary' : ''}" href="#${path}">${label}</a>`;
+const link = (url,label) => `<a href="${url}" target="_blank" rel="noopener">${label}</a>`;
+function subjectTopics(subject) {
+  const ordered = new Map();
+  function add(id, topic) {
+    if (ordered.has(id) || topic.subject !== subject) return;
+    for (const key of topic.prerequisites) add(key, topics[key]);
+    ordered.set(id, topic);
+  }
+  for (const [id,topic] of Object.entries(topics)) add(id,topic);
+  return [...ordered];
+}
+const topicQuestions = id => questions.filter(q => q.topic === id || q.tags.includes(id));
+const source = year => yearSources.find(record => record.year === year);
+const section = (title,body,css = '') => `<section><h3>${title}</h3><p class="${css}">${body}</p></section>`;
+
+function home() {
+  const attempted = Object.values(state.attempts).filter(a => ['Attempted','Correct','Incorrect'].includes(a.status)).length;
+  const last = questions.find(q => q.id === state.last);
+  const previous = archive.find(q => archiveId(q) === state.last);
+  return `<div class="hero"><div class="eyebrow">OFFLINE STUDY DESK</div><h1>GATE Chemical Engineering</h1>
+    <p>Study the GATE CH syllabus, Engineering Mathematics, and General Aptitude. Read the supplied historical banks or practise recent questions with official-key grading.</p>
+    <div class="actions">${button('lesson/rtd','Study residence time distribution')}
+      ${last ? button('practice?year='+last.year+'#q-'+last.id,'Resume practice') : previous ? button('archived/'+archiveId(previous),'Resume practice') : button('archive','Historical question bank')}</div></div>
+    <div class="metrics"><div><strong>1990–2026</strong>Indexed exam years and supplements</div><div><strong>${archive.length}</strong>Supplied-source entries</div>
+      <div><strong>${attempted}</strong>Unique questions attempted</div></div>
+    <h2>Subjects</h2><div class="grid">${Object.entries(subjects).map(([id,[name,gaps]]) => {
+      const count = subjectTopics(id).length;
+      return `<article><h3>${name}</h3><p class="muted">${count ? count+' available topic'+(count === 1 ? '' : 's') : 'Lessons pending'}</p>
+        ${count ? button('subject/'+id,'Open subject',true) : `<p>${gaps} pending.</p>`}</article>`;
+    }).join('')}</div>`;
+}
+
+function subject(id) {
+  return `<h1>${subjects[id][0]}</h1><p class="notice">Historical counts use the primary topic for each source entry. Some questions appear in both collections. Related questions can also appear in topic practice.</p>
+    <div class="actions">${button('full/'+id,'Full subject notes',true)}${button('short/'+id,'Short subject notes',true)}${button('practice?subject='+id,'Official-key practice',true)}${button('archive?subject='+id,'Historical practice',true)}</div>
+    <div class="grid">${subjectTopics(id).map(([key,t]) => `<article><h2>${t.name}</h2><p>${topicQuestions(key).length} official-key · ${archive.filter(q=>q.topic===key).length} primary historical</p>
+    <div class="actions">${button('lesson/'+key,'Lesson')}${button('topic/'+key,'Topic notes',true)}</div></article>`).join('') || '<p>Lessons pending.</p>'}</div>`;
+}
+
+function lesson(id) {
+  const t = topics[id];
+  return `<div class="reading"><p><a href="#subject/${t.subject}">${subjects[t.subject][0]}</a></p><h1>${t.name}</h1>
+    <div class="actions">${button('topic/'+id,'Topic notes',true)}${button('practice?topic='+id,'Official-key practice')}${button('archive?topic='+id,'Historical practice',true)}</div>
+    ${t.prerequisites.length ? `<p>Prerequisites: ${t.prerequisites.map(key => `<a href="#lesson/${key}">${topics[key].name}</a>`).join(', ')}</p>` : ''}
+    ${section('Intuition',t.intro)}${t.principle === t.formula ? '' : section('Principles and assumptions',t.principle)}${section('Equations',t.formula,'formula')}
+    ${section('Symbols and units',t.units)}${section('First example',t.basic)}${section('Exam-style example',t.worked)}
+    ${section('Common errors',t.trap)}${t.pattern === t.basic ? '' : section('When to use the method',t.pattern)}</div>`;
+}
+
+function notes(mode,id) {
+  if (mode === 'full') return fullSubjectNotes(id);
+  const single = mode === 'topic';
+  const selected = single ? [[id,topics[id]]] : subjectTopics(id);
+  const title = single ? topics[id].name : subjects[id][0];
+  const titleByMode = {topic:'Topic notes',full:'Full subject notes',short:'Short subject notes'};
+  return `<div class="reading"><div class="eyebrow">${titleByMode[mode]}</div><h1>${title}</h1>
+    ${mode === 'short' && id === 'cre' ? `<div class="actions">${creNotebookLink('short','Open handwritten short notes')}</div>` :
+      mode === 'short' && revisionPdfs[id] ? `<div class="actions">${revisionLink(id)}</div>` : ''}
+    ${selected.map(([key,t]) => `<article><h2>${t.name}</h2>
+      ${single ? `<p>${t.intro}</p>` : ''}
+      <p class="formula">${t.formula}</p>
+      ${mode === 'short' ? '' : `<p>${t.units}</p>`}
+      <p><strong>Use for</strong> ${t.pattern}</p><p><strong>Watch for</strong> ${t.trap}</p>
+      <div class="actions">${button('lesson/'+key,'Lesson',true)}${button('archive?topic='+key,'Historical practice',true)}${button('practice?topic='+key,'Official-key practice',true)}</div></article>`).join('')}
+    ${selected.length ? '' : '<p>Notes pending.</p>'}</div>`;
+}
+
+const notesSubjects = Object.fromEntries(
+  ['math','process','thermo','fluids','mo','heat','mass','cre','ipc','econ','ct','ga'].map(id=>[id,subjects[id][0]])
+);
+const syllabusPdf = 'sources/CH_GATE2027_Syllabus.pdf';
+const notesPdfs = {
+  fluids:'notes/fluid-mechanics-and-mechanical-operations.pdf',
+  heat:'notes/heat-transfer.pdf',
+  mass:'notes/mass-transfer.pdf',
+  cre:'notes/chemical-reaction-engineering.pdf',
+  process:'notes/process-calculations.pdf',
+  thermo:'notes/thermodynamics.pdf',
+  ipc:'notes/instrumentation-and-process-control.pdf',
+  math:'notes/engineering-mathematics.pdf',
+  mo:'notes/mechanical-operations.pdf',
+  econ:'notes/plant-design-and-economics.pdf',
+  ct:'notes/chemical-technology.pdf',
+  ga:'notes/general-aptitude.pdf'
+};
+
+function notebookLink(id) {
+  return `<a class="button" href="${notesPdfs[id]}" target="_blank" rel="noopener">Open handwritten PDF</a>`;
+}
+
+const creNotebooks = {
+  full:'notes/CRE-Handwritten-Full-Notes.pdf',
+  short:'notes/CRE-Handwritten-Short-Notes.pdf'
+};
+
+function creNotebookLink(mode,label) {
+  return `<a class="button" href="${creNotebooks[mode]}" target="_blank" rel="noopener">${label}</a>`;
+}
+
+const revisionPdfs = {
+  process:'notes/process-calculations-revision.pdf',
+  thermo:'notes/thermodynamics-revision.pdf',
+  ipc:'notes/instrumentation-and-process-control-revision.pdf',
+  math:'notes/engineering-mathematics-revision.pdf',
+  mo:'notes/mechanical-operations-revision.pdf',
+  econ:'notes/plant-design-and-economics-revision.pdf',
+  ct:'notes/chemical-technology-revision.pdf',
+  ga:'notes/general-aptitude-revision.pdf'
+};
+const revisionLink = id => `<a class="button" href="${revisionPdfs[id]}" target="_blank" rel="noopener">Open handwritten short notes</a>`;
+
+function subjectNotebookLinks(id) {
+  if (revisionPdfs[id]) return notebookLink(id) + revisionLink(id);
+  if (id !== 'cre') return notebookLink(id);
+  return `${creNotebookLink('full','Open tutor-ordered full notes')}
+    ${creNotebookLink('short','Open handwritten short notes')}
+    <a class="button secondary" href="${notesPdfs.cre}" target="_blank" rel="noopener">Open original syllabus-order notebook</a>`;
+}
+
+function notesIndex() {
+  return `<h1>Full subject notes</h1><p>Handwritten-style PDF notebooks in GATE CH syllabus order, followed by General Aptitude. CRE also has a tutor-ordered edition. ${link(syllabusPdf,'Open the supplied syllabus')}</p>
+    <div class="grid">${Object.entries(notesSubjects).map(([id,name]) => `<article><h2>${name}</h2>
+      <p>${id === 'cre' ? 'Tutor-ordered full notes and a revision PDF' : syllabusNotes[id].length + ' chapters'}</p><div class="actions">${subjectNotebookLinks(id)}${button('full/'+id,'Browse chapter links',true)}</div></article>`).join('')}</div>`;
+}
+
+function fullSubjectNotes(id) {
+  const chapters = syllabusNotes[id];
+  const covered = new Set(chapters.flatMap(([,keys]) => keys));
+  const extra = subjectTopics(id).filter(([key]) => !covered.has(key));
+  const chapterLink = index => `#full/${id}#chapter-${index+1}`;
+  const detail = (key,t) => `<div class="notes-topic"><h3>${t.name}</h3><p>${t.intro}</p>
+    ${t.principle === t.formula ? '' : `<p>${t.principle}</p>`}
+    <p class="formula">${t.formula}</p><p>${t.units}</p>
+    <p><strong>Worked example</strong> ${t.worked}</p><p><strong>Watch for</strong> ${t.trap}</p>
+    <div class="actions">${button('lesson/'+key,'Open lesson',true)}${button('archive?subject='+id+'&topic='+key,'Historical questions',true)}</div></div>`;
+  return `<div class="reading"><p><a href="#notes">All full notes</a> · ${link(syllabusPdf,'GATE 2027 syllabus')}</p>
+    <h1>${notesSubjects[id]}</h1>
+    <div class="actions">${subjectNotebookLinks(id)}</div>
+    <div class="card notes-contents"><h2>Contents</h2><ol>${chapters.map(([title],index) => `<li><a href="${chapterLink(index)}">${title}</a></li>`).join('')}</ol>
+    ${extra.length ? `<p><a href="#full/${id}#additional-notes">Additional question-bank topics</a></p>` : ''}</div>
+    ${chapters.map(([title,keys,body],index) => `<article class="notes-chapter" id="chapter-${index+1}"><h2>${title}</h2><p>${body}</p>
+      ${keys.map(key => detail(key,topics[key])).join('')}</article>`).join('')}
+    ${extra.length ? `<article class="notes-chapter" id="additional-notes"><h2>Additional question-bank topics</h2>${extra.map(([key,t]) => detail(key,t)).join('')}</article>` : ''}
+  </div>`;
+}
+
+function papers() {
+  return `<h1>Original paper order</h1><p class="notice">Attempt adaptations in the master-paper sequence, with scoring from the official key.</p>
+    <div class="grid">${[2026,2025].map(year => {
+      const s = source(year);
+      const count = questions.filter(q => q.year === year).length;
+      return `<article><h2>${year} · Session ${s.session}</h2><p>${count} of 65 questions adapted</p>
+        ${button('paper/'+year,count===65?'Open complete paper':'Open partial paper')}<p>${link(s.paper,'Original paper')} · ${link(s.key,'Official key')}</p></article>`;
+    }).join('')}</div>`;
+}
+
+function select(name,label,options,filters) {
+  const selected = filters.get(name);
+  return `<label>${label}<select name="${name}"><option value="">All</option>
+    ${options.map(([value,title]) => `<option value="${value}" ${String(value) === selected ? 'selected' : ''}>${title}</option>`).join('')}</select></label>`;
+}
+
+function grade(q,answer) {
+  if (q.type === 'NAT') {
+    if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(answer.trim())) return null;
+    const value = Number(answer);
+    if (!Number.isFinite(value)) return null;
+    return q.key.some(([low,high]) => value >= low && value <= high);
+  }
+  if (!answer.length) return null;
+  return answer.length === q.key.length && q.key.every(letter => answer.includes(letter));
+}
+
+function questionCard(q,paper,retry = false) {
+  const attempt = state.attempts[q.id];
+  const emptyAnswer = q.type === 'NAT' ? '' : [];
+  const choice = retry ? emptyAnswer : state.drafts[q.id] ?? attempt?.answer ?? emptyAnswer;
+  const entry = document.createElement('article');
+  entry.className = 'question';
+  entry.id = 'q-'+q.id;
+  entry.innerHTML = `<div class="eyebrow">${q.year} · Session ${q.session} · Q${q.no} · ${q.type} · ${q.marks} mark${q.marks === 1 ? '' : 's'} · Adaptation</div>
+    <h2>${topics[q.topic].name}</h2><p>${q.prompt}</p>
+    ${q.figure ? `<img class="practice-figure" src="${escaped(q.figure.src)}" alt="${escaped(q.figure.alt)}" loading="lazy">` : ''}
+    <form><fieldset><legend>${q.type === 'MSQ' ? 'Select all applicable options' : 'Your answer'}</legend>
+    ${q.type === 'NAT' ? '<input type="text" inputmode="decimal" name="answer" aria-label="Numerical answer" autocomplete="off">' :
+      q.options.map((opt,i) => {
+        const letter = 'ABCD'[i];
+        return `<label><input type="${q.type === 'MSQ' ? 'checkbox' : 'radio'}" name="answer" value="${letter}" ${choice.includes(letter) ? 'checked' : ''}>${letter}. ${opt}</label>`;
+      }).join('')}</fieldset>
+    <div class="actions"><button>Check answer</button><button class="secondary" type="button" data-action="skip">Skip</button>
+    <button class="secondary" type="button" data-action="bookmark" aria-pressed="${Boolean(state.bookmarks[q.id])}">${state.bookmarks[q.id] ? 'Bookmarked' : 'Bookmark'}</button></div>
+    <p data-feedback role="status">${retry ? 'Retry in progress' : attempt?.status ?? 'Unattempted'}</p></form>
+    <div data-reveal></div>
+    <p class="muted"><a href="#lesson/${q.topic}">Lesson</a> · ${link(source(q.year).paper+'#page='+q.page,'Original question')} · ${link(source(q.year).key,'Official key')}</p>`;
+  const form = entry.querySelector('form');
+  if (q.type === 'NAT') form.elements.answer.value = choice;
+  const answer = () => {
+    const data = new FormData(form);
+    return q.type === 'NAT' ? data.get('answer') : data.getAll('answer');
+  };
+  const reveal = () => {
+    const current = state.attempts[q.id];
+    entry.querySelector('[data-reveal]').innerHTML = current ? `<details><summary>Hint</summary><p>${q.hint}</p></details>
+      <details><summary>Answer and worked solution</summary>
+      <p><strong>Official key</strong> ${q.type === 'NAT' ? q.key.map(([lo,hi]) => lo === hi ? lo : lo+' to '+hi).join(' or ') : q.key.join(', ')}</p><p>${q.solution}</p></details>` : '';
+  };
+  const record = (status,response) => {
+    recordAttempt(q.id,status,response);
+    entry.querySelector('[data-feedback]').textContent = status;
+    reveal();
+    if (paper) updateScore(q.year);
+  };
+  form.addEventListener('input',() => {state.drafts[q.id] = answer();state.last = q.id;save();});
+  form.addEventListener('submit',event => {
+    event.preventDefault();
+    const response = answer();
+    const result = grade(q,response);
+    if (result === null) {
+      entry.querySelector('[data-feedback]').textContent = 'Enter a valid answer or skip to see the solution.';
+      return;
+    }
+    record(result ? 'Correct' : 'Incorrect',response);
+  });
+  entry.querySelector('[data-action=skip]').onclick = () => record('Skipped',answer());
+  entry.querySelector('[data-action=bookmark]').onclick = event => {
+    const active = !state.bookmarks[q.id];
+    state.bookmarks[q.id] = active;
+    event.target.textContent = active ? 'Bookmarked' : 'Bookmark';
+    event.target.setAttribute('aria-pressed',active);
+    save();
+  };
+  if (!retry) reveal();
+  return entry;
+}
+
+function updateScore(year) {
+  const set = questions.filter(q => q.year === year);
+  const total = set.reduce((sum,q) => {
+    const status = state.attempts[q.id]?.status;
+    if (status === 'Correct') return sum + q.marks;
+    return status === 'Incorrect' && q.type === 'MCQ' ? sum - q.marks/3 : sum;
+  },0);
+  document.querySelector('#paper-score').textContent = `Score for available items: ${Number(total.toFixed(2))} / ${set.reduce((sum,q) => sum+q.marks,0)}`;
+}
+
+function practice(filters,paperYear) {
+  const retry = questions.find(q => q.id === filters.get('retry'));
+  if (retry) {
+    app.insertAdjacentHTML('beforeend', `<h1>Retry question</h1><p>${button('review','Back to Review mistakes',true)}</p>`);
+    app.append(questionCard(retry,false,true));
+    return;
+  }
+  const paper = Boolean(paperYear);
+  const set = questions.filter(q => {
+    if (paper) return q.year === paperYear;
+    const topic = filters.get('topic'), subject = filters.get('subject'), status = filters.get('status');
+    return (!topic || q.topic === topic || q.tags.includes(topic)) &&
+      (!subject || topics[q.topic].subject === subject || q.tags.some(tag => topics[tag].subject === subject)) &&
+      (!filters.get('year') || q.year === Number(filters.get('year'))) &&
+      (!filters.get('type') || q.type === filters.get('type')) &&
+      (!status || (status === 'Bookmarked' ? state.bookmarks[q.id] : status === (state.attempts[q.id]?.status ?? 'Unattempted')));
+  }).sort((a,b) => b.year-a.year || a.no-b.no);
+  app.insertAdjacentHTML('beforeend',paper ?
+    `<h1>${paperYear} CH</h1><p class="notice">${set.length} of 65 questions in master-paper order. MCQ errors lose one-third of the item’s marks. MSQ and NAT errors score zero.</p><p id="paper-score" role="status"></p>` :
+    `<h1>Question practice</h1><p class="muted">Submit an answer or skip an item to unlock its hint and worked solution.</p>
+    <form class="filters">
+      ${select('subject','Subject',Object.entries(subjects).map(([id,[name]]) => [id,name]),filters)}
+      ${select('topic','Topic',Object.entries(topics).map(([id,t]) => [id,t.name]),filters)}
+      ${select('year','Year',[[2026,2026],[2025,2025]],filters)}
+      ${select('type','Format',['MCQ','MSQ','NAT'].map(x => [x,x]),filters)}
+      ${select('status','Status',['Unattempted','Correct','Incorrect','Skipped','Bookmarked'].map(x => [x,x]),filters)}
+    </form><p>${set.length} matching question${set.length === 1 ? '' : 's'}</p>`);
+  if (paper) updateScore(paperYear);
+  else app.querySelector('.filters').onchange = event => {
+    const params = new URLSearchParams();
+    for (const [name,value] of new FormData(event.currentTarget)) if (value) params.set(name,value);
+    location.hash = 'practice'+(params.size ? '?'+params : '');
+  };
+  set.forEach(q => app.append(questionCard(q,paper)));
+}
+
+function render() {
+  const [route,anchor] = location.hash.slice(1).split('#');
+  const [path,query] = route.split('?');
+  const [page,id] = path.split('/');
+  const menu = {notes:'notes',full:'notes',practice:'practice',review:'review',archive:'archive',archived:'archive',paper:'papers',papers:'papers',coverage:'coverage'}[page] ?? 'home';
+  document.querySelectorAll('nav a').forEach(a => {
+    if (a.hash === '#'+menu) a.setAttribute('aria-current','page');
+    else a.removeAttribute('aria-current');
+  });
+  app.innerHTML = `<p id="storage-warning" class="notice" role="status" ${storageOK ? 'hidden' : ''}>Browser storage is unavailable. Progress may be lost when this page closes.</p>`;
+  if (page === 'practice') practice(new URLSearchParams(query));
+  else if (page === 'archive') archiveView(new URLSearchParams(query));
+  else if (page === 'archived' && archive.some(q=>archiveId(q)===id)) archived(archive.find(q=>archiveId(q)===id),query === undefined ? undefined : new URLSearchParams(query));
+  else if (page === 'paper' && [2025,2026].includes(Number(id))) practice(new URLSearchParams(),Number(id));
+  else {
+    let html;
+    if (page === 'lesson' && Object.hasOwn(topics,id)) html = lesson(id);
+    else if (page === 'subject' && Object.hasOwn(subjects,id)) html = subject(id);
+    else if (page === 'topic' && Object.hasOwn(topics,id)) html = notes(page,id);
+    else if (['full','short'].includes(page) && Object.hasOwn(subjects,id)) html = notes(page,id);
+    else if (page === 'coverage') html = fullCoverage();
+    else if (page === 'notes') html = notesIndex();
+    else if (page === 'review') html = reviewPage();
+    else if (page === 'papers') html = papers();
+    else html = home();
+    app.insertAdjacentHTML('beforeend',html);
+  }
+  const target = anchor && document.getElementById(anchor);
+  if (target) target.scrollIntoView();
+  else window.scrollTo(0,0);
+}
+
+window.addEventListener('hashchange',render);
+render();

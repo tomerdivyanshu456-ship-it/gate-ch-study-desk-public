@@ -1,0 +1,185 @@
+const archiveSource = item => archiveSources.find(s=>s.id===(item.sourceId ?? item.subject));
+const archiveFile = item => 'sources/'+encodeURIComponent(archiveSource(item).filename);
+const isTopicwise = q => Boolean(q.sourcePage);
+const escaped = value => String(value).replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+const archiveId = q => q.id+'-p'+q.page;
+const archiveStatus = q => state.attempts[archiveId(q)]?.status ?? 'Unattempted';
+const hasHistoricalSolution = q => Object.hasOwn(historicalSolutions,archiveId(q)) || Boolean(q.solutionPreviews?.length);
+
+function archiveResults(filters) {
+  const collection=filters.get('collection');
+  return archive.filter(q =>
+    (!collection || isTopicwise(q)===(collection==='topicwise')) &&
+    (!filters.get('subject') || q.subject === filters.get('subject')) &&
+    (!filters.get('topic') || q.topic === filters.get('topic') || q.tags?.includes(filters.get('topic'))) &&
+    (!filters.get('year') || (q.year ? String(q.year) : 'undated') === filters.get('year')) &&
+    (!filters.get('type') || q.kind === filters.get('type')) &&
+    (!filters.get('solution') || (filters.get('solution') === 'worked' ? hasHistoricalSolution(q) : !hasHistoricalSolution(q))) &&
+    (!filters.get('status') || (filters.get('status')==='Bookmarked' ? state.bookmarks[archiveId(q)] : archiveStatus(q)===filters.get('status'))));
+}
+
+function historicalQuestionPath(q, filters) {
+  return 'archived/'+archiveId(q)+'?'+filters;
+}
+
+function archiveView(filters) {
+  const results = archiveResults(filters);
+  const page = Math.min(Math.max(1,Math.floor(Number(filters.get('page'))) || 1), Math.max(1,Math.ceil(results.length/30)));
+  const go = n => {
+    const next = new URLSearchParams(filters);
+    if(n===1) next.delete('page'); else next.set('page',n);
+    return 'archive?'+next;
+  };
+  const years = [...new Set(archive.map(q=>q.year).filter(Boolean))].sort((a,b)=>b-a);
+  app.insertAdjacentHTML('beforeend', `<h1>Historical practice</h1>
+    <p class="notice">Use the collection filter to browse the topicwise scan or the separate subject PDFs. A question can appear in both collections. Historical answer formats are provisional.</p>
+    <form class="filters">
+    ${select('subject','Subject',Object.entries(subjects).map(([id,[name]])=>[id,name]),filters)}
+    ${select('collection','Collection',[['topicwise','GATE Academy topicwise PDF'],['individual','Separate subject PDFs']],filters)}
+    ${select('topic','Topic',Object.entries(topics).map(([id,t])=>[id,t.name]),filters)}
+    ${select('year','Year',[...years.map(y=>[y,y]),['undated','Undated']],filters)}
+    ${select('type','Format',['MCQ','MSQ','Numeric','Options','Open'].map(t=>[t,t]),filters)}
+    ${select('solution','Solutions',[['worked','Worked solution available'],['pending','Worked solution pending']],filters)}
+    ${select('status','Status',['Unattempted','Attempted','Correct','Incorrect','Skipped','Bookmarked'].map(t=>[t,t]),filters)}
+    </form><p>${results.length} entries · ${results.filter(hasHistoricalSolution).length} with worked solutions · Page ${page} of ${Math.max(1,Math.ceil(results.length/30))}</p>
+    <div class="actions">${page>1?button(go(page-1),'Previous page',true):''}${page*30<results.length?button(go(page+1),'Next page',true):''}</div>
+    <ul class="archive-list">${results.slice((page-1)*30,page*30).map(q=>`<li>
+      <a href="#${historicalQuestionPath(q, filters)}">${q.year ?? 'Undated'} · Q${q.num} · ${topics[q.topic]?.name ?? 'Topic pending'}</a>
+      <div class="muted">${subjects[q.subject][0]} · ${q.kind} · ${archiveStatus(q)}${hasHistoricalSolution(q) ? ' · Worked solution' : ''}</div>
+      <p>${escaped(q.prompt)}</p></li>`).join('')}</ul>
+    <div class="actions">${page>1?button(go(page-1),'Previous page',true):''}${page*30<results.length?button(go(page+1),'Next page',true):''}</div>`);
+  app.querySelector('.filters').onchange = event => {
+    const params=new URLSearchParams();
+    for (const [name,value] of new FormData(event.currentTarget)) if(value) params.set(name,value);
+    location.hash='archive?'+params;
+  };
+}
+
+function archiveQuestionNavigation(q, filters) {
+  const list = archiveResults(filters);
+  const index = archive.indexOf(q);
+  const matching = new Set(list);
+  const before = archive.slice(0,index).filter(item => matching.has(item));
+  const previous = before.at(-1);
+  const next = list[before.length + Number(list.includes(q))];
+  const back = new URLSearchParams(filters);
+  back.set('page', String(Math.floor(before.length / 30) + 1));
+  return `<div class="actions archive-question-nav" aria-label="Historical question navigation">
+    ${previous ? button(historicalQuestionPath(previous,filters),'Previous question',true) : ''}
+    ${next ? button(historicalQuestionPath(next,filters),'Next question') : '<span class="muted">End of matching questions</span>'}
+    ${button('archive?'+back,'Back to results',true)}</div>`;
+}
+
+function archived(q, filters = new URLSearchParams({subject:q.subject})) {
+  const id=archiveId(q);
+  const retry = filters.get('retry') === '1';
+  filters = new URLSearchParams(filters);
+  filters.delete('retry');
+  const solution = historicalSolutions[id];
+  const counterpartSolution = q.counterpart && historicalSolutions[q.counterpart];
+  const hint = solution?.[0] ?? q.hint ?? counterpartSolution?.[0] ?? (topics[q.topic] ? 'Start with the governing relation from '+topics[q.topic].name+'. Identify what the question holds fixed and what it asks you to find.' : '');
+  const pdf=archiveFile(q);
+  const questionSource=q.restoredQuestion ? archive.find(item=>archiveId(item)===q.counterpart) : q;
+  const questionLink=archiveFile(questionSource)+'#page='+questionSource.page;
+  const keyLabel=q.keyPage?link(pdf+'#page='+q.keyPage,'Compilation key page'): 'Compilation key pages';
+  const declared = archiveSource(q);
+  const ambiguous = archive.filter(item=>item.id===q.id).length>1;
+  app.insertAdjacentHTML('beforeend',`
+    <div data-historical-nav>${archiveQuestionNavigation(q,filters)}</div>
+    ${retry ? `<p>${button('review','Back to Review mistakes',true)}</p>` : ''}
+    <div class="eyebrow">${subjects[q.subject][0]} · ${q.year??'Undated bank'} · ${q.kind}${q.marks ? ' · '+q.marks+(q.marks===1?' mark':' marks') : ''}</div>
+    <h1>Compilation question ${q.num}</h1>
+    <p>${q.sourcePage ? 'Supplied scan page '+q.sourcePage : 'PDF page '+q.page}${q.page===q.end?'':' onward'} · ${topics[q.topic]?`<a href="#lesson/${q.topic}">${topics[q.topic].name}</a>`:'Topic pending'}</p>
+    <div class="actions">${link(questionLink,'Open original question page')}${q.page!==q.end && !q.restoredQuestion ? ' '+link(archiveFile(q)+'#page='+q.end,'Open continuation page') : ''}</div>
+    ${q.counterpart ? `<p class="muted">Related question in a separate compilation. ${button('archived/'+q.counterpart+'?collection=individual&subject='+q.subject,'Open related entry',true)}</p>` : ''}
+    ${q.subject === 'mass' && (q.page === 134 || q.page === 135) ? `<details><summary>Shared distillation diagram</summary><a href="${pdf}#page=133" target="_blank" rel="noopener"><img class="archive-page" src="pages/mass/133.jpg" alt="McCabe–Thiele diagram for questions 131–133."></a></details>` : ''}
+    ${q.preview || q.previews
+      ? (q.previews ?? [q.preview]).map((preview,index) => `<a href="${questionLink}" target="_blank" rel="noopener"><img class="archive-page" src="${escaped(preview)}" alt="Original question ${q.num}, part ${index+1}."></a>`).join('')
+      : Array.from({length:Math.min(q.end,declared.keyStart-1)-q.page+1},(_,offset)=>`<a href="${pdf}#page=${q.page+offset}" target="_blank" rel="noopener"><img class="archive-page" src="pages/${q.subject}/${q.page+offset}.jpg" alt="Original PDF page ${q.page+offset}. Open the source for selectable text."></a>`).join('')}
+    ${q.sourceDetail ? `<p class="notice">${escaped(q.sourceDetail)} ${link(q.paperUrl,'Question paper reference')}</p>` : ''}
+    ${q.scopeNote ? `<p class="notice">${escaped(q.scopeNote)}</p>` : ''}
+    <form id="historical-answer" class="card">
+      <label>Your answer<textarea name="draft" rows="3" placeholder="Enter an option, number or written answer"></textarea></label>
+      <div class="actions"><button>Record attempt</button><button class="secondary" type="button" data-record="Skipped">Skip</button>
+      <button class="secondary" type="button" data-bookmark aria-pressed="${Boolean(state.bookmarks[id])}">${state.bookmarks[id]?'Bookmarked':'Bookmark'}</button></div>
+      <p role="status">${retry ? 'Retry in progress' : archiveStatus(q)}</p>
+      ${hint && !retry ? `<details><summary>Hint</summary><p>${escaped(hint)}</p></details>` : ''}
+      <div data-key></div>
+    </form>
+    <div data-historical-nav>${archiveQuestionNavigation(q,filters)}</div>`);
+  const form=app.querySelector('#historical-answer');
+  form.elements.draft.value=retry ? '' : state.drafts[id] ?? state.attempts[id]?.answer ?? '';
+  const track = () => {state.last=id;save();};
+  const refreshNavigation = () => {
+    for (const nav of app.querySelectorAll('[data-historical-nav]')) nav.innerHTML = archiveQuestionNavigation(q,filters);
+  };
+  form.elements.draft.oninput=()=>{state.drafts[id]=form.elements.draft.value;track();};
+  const reveal = () => {
+    const panel=form.querySelector('[data-key]');
+    if (!state.attempts[id]) return;
+    const walkthrough = solution
+      ? `<ol>${solution[1].map(step=>`<li>${escaped(step)}</li>`).join('')}</ol>`
+      : q.solutionPreviews?.length
+        ? `${q.writtenExplanation ? '<p>'+escaped(q.writtenExplanation)+'</p>' : ''}
+          <p class="muted">Answer and explanation as printed in the supplied GATE Academy scan. ${link(pdf+'#page='+q.keyPage,'Open the original solution page')}</p>${q.solutionPreviews.map((preview,index)=>`<img class="archive-page" src="${escaped(preview)}" alt="Answer or explanation for question ${q.num}, part ${index+1}." loading="lazy">`).join('')}`
+        : '';
+    const key = q.keyNote ? [q.key,q.keyNote].filter(Boolean).join(' · ')
+      : q.solutionPreviews ? q.key ? 'Extracted answer label: '+q.key+'. Check the worked scan for exact notation.' : 'See the answer in the worked scan or its compilation answer table.'
+      : ambiguous ? 'The compilation repeats this question number. Match the source page to the key manually.'
+      : q.key || 'A readable key entry was not extracted.';
+    panel.innerHTML=`${walkthrough ? `<details><summary>Worked solution</summary>${walkthrough}</details>` : '<p class="muted">Worked solution pending. The supplied key is available below.</p>'}
+      <details><summary>Check the compilation answer</summary><p>${escaped(key)}</p>
+      <p>${keyLabel}${q.keyPage!==declared.keyStart ? ' · '+link(pdf+'#page='+declared.keyStart,'First answer-key page') : ''}</p>
+      <p>The compilation key awaits verification against the official paper.</p></details>
+      <div class="actions"><button type="button" data-self="Correct" class="secondary">Mark correct</button><button type="button" data-self="Incorrect" class="secondary">Mark incorrect</button></div>`;
+    panel.querySelectorAll('[data-self]').forEach(btn=> btn.onclick=()=>record(btn.dataset.self,false));
+  };
+  const record=(status,redraw=true)=>{
+    recordAttempt(id,status,form.elements.draft.value);
+    form.querySelector('[role=status]').textContent=status;
+    refreshNavigation();
+    if(redraw) reveal();
+  };
+  form.onsubmit=event=>{
+    event.preventDefault();
+    if (!form.elements.draft.value.trim()) {
+      form.querySelector('[role=status]').textContent='Enter an answer or skip this question.';
+      return;
+    }
+    record('Attempted');
+  };
+  form.querySelector('[data-record]').onclick=()=>record('Skipped');
+  form.querySelector('[data-bookmark]').onclick=event=>{
+    state.bookmarks[id]=!state.bookmarks[id];
+    event.currentTarget.textContent=state.bookmarks[id]?'Bookmarked':'Bookmark';
+    event.currentTarget.setAttribute('aria-pressed',state.bookmarks[id]);
+    save();
+    refreshNavigation();
+  };
+  if (!retry) reveal();
+}
+
+function fullCoverage() {
+  const checked = questions.filter(q=>q.year===2026);
+  const ids = [...new Set(archive.map(q=>q.year).filter(Boolean))].sort((a,b)=>b-a);
+  const countFor = (id,year) => archive.filter(q=>q.subject===id && q.year===year).length;
+  const summary = Object.entries(subjects).map(([id,[name]])=>{
+    const sources = archiveSources.filter(r=>(r.subject ?? r.id)===id);
+    const subset=archive.filter(q=>q.subject===id);
+    return `<article><h2>${name}</h2>
+      <p>${subset.length} archive entries · ${subset.filter(q=>q.topic).length} topic assignments</p>
+      <p>${subset.filter(hasHistoricalSolution).length} / ${subset.length} with worked solutions</p>
+      ${sources.map(s=>`<p>${link('sources/'+encodeURIComponent(s.filename),s.filename)} · ${s.pages} pages · ${s.author}${s.scanStart ? ' · Original scan pp. '+s.scanStart+'–'+(s.scanStart+s.pages-1) : ''}</p>`).join('')}
+      <p>2026 Session 2: ${checked.filter(q=>(topics[q.topic].subject===id || q.tags.some(tag=>topics[tag].subject===id))).map(q=>'Q'+q.no).join(', ')}</p></article>`;
+  }).join('');
+  return `<h1>Source coverage</h1>
+  <p class="notice">The GATE Academy collection indexes ${archive.filter(isTopicwise).length} questions from all 12 chapters. Some questions also appear in the separate subject compilations and counts are by source entry. The two-mark Mass Transfer item 6.20 and Process Control items 8.17–8.20 use matching question text from the separate supplied compilations where the topicwise scan is missing or incomplete.</p>
+  <p>Recent practice covers ${questions.filter(q=>q.year===2025).length} of 65 questions from 2025 Session 7 and ${checked.length} of 65 from 2026 Session 2. Six 2026 fluid-mechanics entries in the supplied PDF are represented by their official question IDs in practice.</p>
+  <p>${link(source(2025).paper,'2025 official paper')} · ${link(source(2025).key,'2025 final key')} · ${link(source(2026).paper,'2026 official paper')} · ${link(source(2026).key,'2026 final key')} · ${link(syllabus,'Syllabus')}</p>
+  <div class="grid">${summary}</div>
+  <h2>Year-by-year index</h2><p>The separate Heat Transfer compilation covers 1990–2025. Its Q27 has no printed year. A zero indicates no indexed entries for that subject and year. Historical coverage still needs checking against the full original papers.</p>
+  <div class="table-wrap"><table><thead><tr><th>Year</th>${Object.values(subjects).map(([name])=>`<th>${name}</th>`).join('')}<th>Official-key practice</th></tr></thead><tbody>
+  ${[...ids,null].map(year=>`<tr><th scope="row">${year??'Undated'}</th>${Object.keys(subjects).map(id=>`<td>${countFor(id,year)}</td>`).join('')}
+  <td>${questions.filter(q=>q.year===year).length}</td></tr>`).join('')}</tbody></table></div>
+  <p>Some source question numbers repeat or are skipped. Missing or ambiguous keys stay flagged. The supplied compilations and excerpts are provided for private study. Official-key practice uses the linked exam papers and final keys.</p>`;
+}
