@@ -1,5 +1,6 @@
 const app = document.querySelector('#app');
 const storageKey = 'gate-ch-four-subjects-v1';
+const questionNotePrefix = storageKey + ':question-note:';
 let state = {attempts:{},bookmarks:{},drafts:{},mistakes:{},last:''};
 let storageOK = true;
 try {
@@ -45,6 +46,42 @@ function save() {
     document.querySelector('#storage-warning').hidden = false;
   }
 }
+
+function questionNote(id) {
+  let note = '';
+  let status = '';
+  try {
+    note = localStorage.getItem(questionNotePrefix + id) ?? '';
+    if (note) status = 'Note saved on this browser.';
+  } catch {
+    status = 'Browser storage is unavailable.';
+  }
+  return `<details class="question-note"${note ? ' open' : ''}>
+    <summary>Personal note</summary>
+    <label>What did you miss or want to remember?
+      <textarea data-question-note="${escaped(id)}" rows="3" placeholder="E.g. Use the outlet concentration in the CSTR rate law.">
+${escaped(note)}</textarea>
+    </label>
+    <p class="muted" data-note-status role="status">${status}</p>
+  </details>`;
+}
+
+app.oninput = event => {
+  const field = event.target;
+  const id = field.dataset?.questionNote;
+  if (!id) return;
+  const status = field.closest('.question-note').querySelector('[data-note-status]');
+  const value = field.value;
+  const hasNote = Boolean(value.trim());
+  const key = questionNotePrefix + id;
+  try {
+    if (hasNote) localStorage.setItem(key,value);
+    else localStorage.removeItem(key);
+    status.textContent = hasNote ? 'Note saved on this browser.' : '';
+  } catch {
+    status.textContent = 'This change could not be saved. Copy your note before leaving.';
+  }
+};
 
 const button = (path,label,secondary = false) => `<a class="button ${secondary ? 'secondary' : ''}" href="#${path}">${label}</a>`;
 const link = (url,label) => `<a href="${url}" target="_blank" rel="noopener">${label}</a>`;
@@ -251,6 +288,7 @@ function questionCard(q,paper,retry = false) {
   entry.innerHTML = `<div class="eyebrow">${q.year} · Session ${q.session} · Q${q.no} · ${q.type} · ${q.marks} mark${q.marks === 1 ? '' : 's'} · Adaptation</div>
     <h2>${topics[q.topic].name}</h2><p>${q.prompt}</p>
     ${q.figure ? `<img class="practice-figure" src="${escaped(q.figure.src)}" alt="${escaped(q.figure.alt)}" loading="lazy">` : ''}
+    ${questionNote(q.id)}
     <form><fieldset><legend>${q.type === 'MSQ' ? 'Select all applicable options' : 'Your answer'}</legend>
     ${q.type === 'NAT' ? '<input type="text" inputmode="decimal" name="answer" aria-label="Numerical answer" autocomplete="off">' :
       q.options.map((opt,i) => {

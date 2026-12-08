@@ -51,3 +51,7 @@ textarea{display:block;width:min(100%,45rem);margin:.4rem 0 .8rem;border:1px sol
 .notes-chapter{margin-block:1.25rem;scroll-margin-top:1rem}
 .notes-topic{margin-block:1.5rem}
 .notes-contents li{margin-block:.35rem}
+.question-note{max-width:48rem;margin:.85rem 0;padding:.65rem .8rem;background:var(--canvas);border:1px solid var(--line);border-radius:.5rem}
+.question-note label{display:block;margin-top:.6rem}
+.question-note textarea{width:100%;margin-bottom:.25rem;resize:vertical}
+.question-note [data-note-status]{margin:.25rem 0 0}

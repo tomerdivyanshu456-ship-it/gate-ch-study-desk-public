@@ -97,6 +97,7 @@ function archived(q, filters = new URLSearchParams({subject:q.subject})) {
       : Array.from({length:Math.min(q.end,declared.keyStart-1)-q.page+1},(_,offset)=>`<a href="${pdf}#page=${q.page+offset}" target="_blank" rel="noopener"><img class="archive-page" src="pages/${q.subject}/${q.page+offset}.jpg" alt="Original PDF page ${q.page+offset}. Open the source for selectable text."></a>`).join('')}
     ${q.sourceDetail ? `<p class="notice">${escaped(q.sourceDetail)} ${link(q.paperUrl,'Question paper reference')}</p>` : ''}
     ${q.scopeNote ? `<p class="notice">${escaped(q.scopeNote)}</p>` : ''}
+    ${questionNote(id)}
     <form id="historical-answer" class="card">
       <label>Your answer<textarea name="draft" rows="3" placeholder="Enter an option, number or written answer"></textarea></label>
       <div class="actions"><button>Record attempt</button><button class="secondary" type="button" data-record="Skipped">Skip</button>
