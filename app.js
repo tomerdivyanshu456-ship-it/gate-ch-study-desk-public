@@ -1,7 +1,7 @@
 const app = document.querySelector('#app');
 const storageKey = 'gate-ch-four-subjects-v1';
 const questionNotePrefix = storageKey + ':question-note:';
-let state = {attempts:{},bookmarks:{},drafts:{},mistakes:{},dueReviews:null,last:''};
+let state = {attempts:{},bookmarks:{},drafts:{},mistakes:{},dueReviews:null,last:'',mixedQuiz:null};
 let storageOK = true;
 try {
   state = {...state,...JSON.parse(localStorage.getItem(storageKey))};
@@ -406,6 +406,24 @@ function grade(q,answer) {
   return answer.length === q.key.length && q.key.every(letter => answer.includes(letter));
 }
 
+function officialKey(q) {
+  return q.type === 'NAT' ? q.key.map(([lo,hi]) => lo === hi ? lo : lo+' to '+hi).join(' or ') : q.key.join(', ');
+}
+
+function answerFields(q,choice) {
+  return `<fieldset><legend>${q.type === 'MSQ' ? 'Select all applicable options' : 'Your answer'}</legend>
+    ${q.type === 'NAT' ? '<input type="text" inputmode="decimal" name="answer" aria-label="Numerical answer" autocomplete="off">' :
+      q.options.map((opt,i) => {
+        const letter = 'ABCD'[i];
+        return `<label><input type="${q.type === 'MSQ' ? 'checkbox' : 'radio'}" name="answer" value="${letter}" ${choice.includes(letter) ? 'checked' : ''}>${letter}. ${opt}</label>`;
+      }).join('')}</fieldset>`;
+}
+
+function readQuestionAnswer(form,q) {
+  const data = new FormData(form);
+  return q.type === 'NAT' ? data.get('answer') : data.getAll('answer');
+}
+
 function questionCard(q,paper,{retry = false,scheduled = false} = {}) {
   const attempt = state.attempts[q.id];
   const emptyAnswer = q.type === 'NAT' ? '' : [];
@@ -418,12 +436,7 @@ function questionCard(q,paper,{retry = false,scheduled = false} = {}) {
     ${q.figure ? `<img class="practice-figure" src="${escaped(q.figure.src)}" alt="${escaped(q.figure.alt)}" loading="lazy">` : ''}
     ${questionNote(q.id,scheduled)}
     ${paper ? '' : `<details data-review-hint><summary>Hint</summary><p>${q.hint}</p></details>`}
-    <form><fieldset><legend>${q.type === 'MSQ' ? 'Select all applicable options' : 'Your answer'}</legend>
-    ${q.type === 'NAT' ? '<input type="text" inputmode="decimal" name="answer" aria-label="Numerical answer" autocomplete="off">' :
-      q.options.map((opt,i) => {
-        const letter = 'ABCD'[i];
-        return `<label><input type="${q.type === 'MSQ' ? 'checkbox' : 'radio'}" name="answer" value="${letter}" ${choice.includes(letter) ? 'checked' : ''}>${letter}. ${opt}</label>`;
-      }).join('')}</fieldset>
+    <form>${answerFields(q,choice)}
     <div class="actions"><button>Check answer</button><button class="secondary" type="button" data-action="skip">Skip</button>
     <button class="secondary" type="button" data-action="bookmark" aria-pressed="${Boolean(state.bookmarks[q.id])}">${state.bookmarks[q.id] ? 'Bookmarked' : 'Bookmark'}</button></div>
     <p data-feedback role="status">${retry ? 'Retry in progress' : attempt?.status ?? 'Unattempted'}</p></form>
@@ -432,15 +445,12 @@ function questionCard(q,paper,{retry = false,scheduled = false} = {}) {
   const form = entry.querySelector('form');
   const review = trackReviewAttempt(q.id,entry.querySelector('[data-review-hint]'),scheduled);
   if (q.type === 'NAT') form.elements.answer.value = choice;
-  const answer = () => {
-    const data = new FormData(form);
-    return q.type === 'NAT' ? data.get('answer') : data.getAll('answer');
-  };
+  const answer = () => readQuestionAnswer(form,q);
   const reveal = () => {
     const current = state.attempts[q.id];
     entry.querySelector('[data-reveal]').innerHTML = current ? `${paper ? `<details><summary>Hint</summary><p>${q.hint}</p></details>` : ''}
       <details><summary>Answer and worked solution</summary>
-      <p><strong>Official key</strong> ${q.type === 'NAT' ? q.key.map(([lo,hi]) => lo === hi ? lo : lo+' to '+hi).join(' or ') : q.key.join(', ')}</p><p>${q.solution}</p></details>` : '';
+      <p><strong>Official key</strong> ${officialKey(q)}</p><p>${q.solution}</p></details>` : '';
   };
   const record = (status,response) => {
     const message = recordAttempt(q.id,status,response,review());
@@ -518,18 +528,21 @@ function practice(filters,paperYear) {
 }
 
 function render() {
+  leaveQuizView();
   const [route,anchor] = location.hash.slice(1).split('#');
   const [path,query] = route.split('?');
   const [page,id] = path.split('/');
   const filters = clearMismatchedTopic(new URLSearchParams(query));
   const menu = (filters.get('review') === '1' && (page === 'practice' || page === 'archived')) ? 'due' :
-    ({notes:'notes',full:'notes',practice:'practice',review:'review',due:'due',archive:'archive',archived:'archive',paper:'papers',papers:'papers',coverage:'coverage'}[page] ?? 'home');
+    ({notes:'notes',full:'notes',practice:'practice',quiz:'quiz',backup:'backup',review:'review',due:'due',archive:'archive',archived:'archive',paper:'papers',papers:'papers',coverage:'coverage'}[page] ?? 'home');
   document.querySelectorAll('nav a').forEach(a => {
     if (a.hash === '#'+menu) a.setAttribute('aria-current','page');
     else a.removeAttribute('aria-current');
   });
   app.innerHTML = `<p id="storage-warning" class="notice" role="status" ${storageOK ? 'hidden' : ''}>Browser storage is unavailable. Progress may be lost when this page closes.</p>`;
   if (page === 'practice') practice(filters);
+  else if (page === 'quiz') quizView(filters);
+  else if (page === 'backup') backupView();
   else if (page === 'archive') archiveView(filters);
   else if (page === 'archived' && archive.some(q=>archiveId(q)===id)) archived(archive.find(q=>archiveId(q)===id),query === undefined ? undefined : filters);
   else if (page === 'paper' && [2025,2026].includes(Number(id))) practice(new URLSearchParams(),Number(id));
@@ -553,4 +566,18 @@ function render() {
 }
 
 window.addEventListener('hashchange',render);
+window.addEventListener('pagehide',leaveQuizView);
+window.addEventListener('pageshow',event=> {
+  if (event.persisted && /^#quiz(?:\?|$)/.test(location.hash)) render();
+});
+window.addEventListener('visibilitychange',()=>{
+  if (quizInterval === null) return;
+  if (!document.hidden) {
+    quizShownAt = Date.now();
+    return;
+  }
+  checkpointQuiz();
+  quizShownAt = null;
+  save();
+});
 render();
