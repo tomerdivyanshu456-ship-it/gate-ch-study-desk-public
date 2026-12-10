@@ -1,5 +1,5 @@
 const backupFormat = 'GATE CH Study Desk progress';
-const progressMaps = ['attempts','bookmarks','drafts','mistakes','dueReviews'];
+const progressMaps = ['attempts','bookmarks','drafts','mistakes','dueReviews','firstResults','retryResults','mistakeTags'];
 
 function isRecord(value) {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -55,9 +55,12 @@ function validateBackup(payload) {
       !isRecord(payload.progress) || !isRecord(payload.notes)) {
     throw new Error('Choose a Study Desk progress backup file.');
   }
-  const {progress,notes} = payload;
+  const {notes} = payload;
+  const progress = {firstResults:{},retryResults:{},mistakeTags:{},...payload.progress};
   // Keep progress for IDs from earlier editions even if the current bank omits them.
   const isQuestionId = id => typeof id === 'string' && /^[a-z0-9]+(?:-[a-z0-9]+)+$/.test(id);
+  const isScoredResult = value=>isRecord(value) && isStudyResult(value.status) &&
+    Object.hasOwn(topics,value.topic) && typeof value.assisted==='boolean' && isTimestamp(value.at);
   const checks = {
     attempts:value=>isRecord(value) && ['Attempted','Correct','Incorrect','Skipped'].includes(value.status) &&
       (value.answer===undefined || isAnswer(value.answer)),
@@ -65,7 +68,10 @@ function validateBackup(payload) {
     drafts:isAnswer,
     mistakes:needsReview,
     dueReviews:value=>isRecord(value) && ['Incorrect','Skipped','Hint used'].includes(value.reason) &&
-      isTimestamp(value.dueAt) && Number.isInteger(value.streak) && value.streak>=0 && value.streak<=reviewIntervals.length
+      isTimestamp(value.dueAt) && Number.isInteger(value.streak) && value.streak>=0 && value.streak<=reviewIntervals.length,
+    firstResults:value=>isScoredResult(value) || (isRecord(value) && value.status==='Earlier'),
+    retryResults:isScoredResult,
+    mistakeTags:value=>Object.hasOwn(mistakeLabels,value)
   };
   for (const [key,check] of Object.entries(checks)) {
     if (!isRecord(progress[key]) || !Object.entries(progress[key]).every(([id,value])=>isQuestionId(id) && check(value))) {
@@ -77,6 +83,7 @@ function validateBackup(payload) {
     throw new Error('The backup contains an invalid question reference.');
   }
   validateBackupQuiz(progress.mixedQuiz);
+  if (!Object.hasOwn(payload.progress,'firstResults')) progress.firstResults = earlierFirstResults(progress);
   return {progress,notes};
 }
 
@@ -85,6 +92,15 @@ function importProgress(payload,preferBackup) {
   const merged = {...state};
   for (const key of progressMaps) {
     merged[key] = preferBackup ? {...state[key],...progress[key]} : {...progress[key],...state[key]};
+  }
+  for (const [id,external] of Object.entries(progress.firstResults)) {
+    const local = state.firstResults[id];
+    if (!local || local.status==='Earlier') merged.firstResults[id] = external;
+    else merged.firstResults[id] = external.status==='Earlier' || local.at<=external.at ? local : external;
+  }
+  for (const [id,external] of Object.entries(progress.retryResults)) {
+    const local = state.retryResults[id];
+    merged.retryResults[id] = local && local.at>external.at ? local : external;
   }
   merged.last = preferBackup ? progress.last || state.last : state.last || progress.last;
   merged.mixedQuiz = preferBackup ? progress.mixedQuiz ?? state.mixedQuiz : state.mixedQuiz ?? progress.mixedQuiz;
@@ -118,7 +134,7 @@ function backupView() {
     <section><h2>Import progress</h2><form id="progress-import">
       <label>Backup file <input type="file" name="backup" accept=".json,application/json" required></label>
       <p><label><input type="checkbox" name="preferBackup"> Use the backup when entries conflict</label></p>
-      <p class="muted">By default, existing entries win conflicts. Entries that exist in only one copy are kept.</p>
+      <p class="muted">By default, existing entries win conflicts. Entries that exist in only one copy and the earliest recorded first-attempt scores are kept.</p>
       <button>Import backup</button></form></section>
     <p data-backup-status role="status"></p></div>`);
   const status = app.querySelector('[data-backup-status]');

@@ -79,6 +79,8 @@ function finishQuiz(now = Date.now()) {
   quiz.finishedAt = Math.min(now,quiz.deadline);
   quiz.expired = now >= quiz.deadline;
   for (const {question,status} of quizResults(quiz)) {
+    if (Object.hasOwn(state.firstResults,studyQuestionKey(question.id))) recordRetryResult(question.id,status,false,now);
+    else recordFirstResult(question.id,status,{},now);
     if (needsReview(status)) queueReview(question.id,status,now);
   }
   save();
@@ -111,7 +113,9 @@ function quizReport(quiz) {
       ${question.figure ? `<img class="practice-figure" src="${escaped(question.figure.src)}" alt="${escaped(question.figure.alt)}" loading="lazy">` : ''}
       ${question.options.length ? `<ol type="A">${question.options.map(option=>`<li>${option}</li>`).join('')}</ol>` : ''}
       <p><strong>${status}</strong>${answer.length ? ' · Your answer '+escaped(Array.isArray(answer) ? answer.join(', ') : answer) : ''}</p>
-      <details><summary>Worked solution</summary><p><strong>Official key</strong> ${officialKey(question)}</p><p>${question.solution}</p></details></article>`).join('')}`;
+      ${mistakeTagField(question.id,status)}
+      ${solutionDisclosure(question.id,`<p><strong>Correct answer</strong> ${officialKey(question)}</p><h3>Worked solution</h3><p>${question.solution}</p>`)}
+    </article>`).join('')}`;
 }
 
 function quizView(params) {

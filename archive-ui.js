@@ -6,6 +6,28 @@ const archiveId = q => q.id+'-p'+q.page;
 const archiveStatus = q => state.attempts[archiveId(q)]?.status ?? 'Unattempted';
 const hasHistoricalSolution = q => Object.hasOwn(historicalSolutions,archiveId(q)) || Boolean(q.solutionPreviews?.length);
 
+function historicalGrading(q,ambiguous,solution) {
+  if (ambiguous || q.keyNote) return null;
+  const explanation = [q.writtenExplanation ?? '',...(solution?.[1] ?? [])].join(' ');
+  if (/\b(?:compilation|key)\b.{0,120}\b(?:disagree|differs?|conflicts?|inconsistent|misprint|typo|does not match|appears to be)\b/i.test(explanation)) return null;
+  const key = q.key?.trim() ?? '';
+  if (q.kind === 'MCQ' && /^[A-D]$/.test(key)) return {type:'MCQ',key:[key]};
+  if (q.kind === 'MSQ' && /^[A-D](?:\s*,\s*[A-D]){1,3}$/.test(key)) {
+    const values = key.split(/\s*,\s*/);
+    return values.length === new Set(values).size ? {type:'MSQ',key:values} : null;
+  }
+  if (q.kind === 'Numeric') {
+    const normalized = key.replace(/−/g,'-');
+    const range = normalized.match(/^([+-]?\d+(?:\.\d+)?)\s*(?:to|[–—-])\s*([+-]?\d+(?:\.\d+)?)$/i);
+    if (range && Number(range[1]) <= Number(range[2])) return {type:'NAT',key:[[Number(range[1]),Number(range[2])]]};
+    if (/^[+-]?\d+(?:\.\d+)?$/.test(normalized)) {
+      const value = Number(normalized);
+      return {type:'NAT',key:[[value,value]]};
+    }
+  }
+  return null;
+}
+
 function archiveResults(filters) {
   const collection=filters.get('collection');
   return archive.filter(q =>
@@ -85,6 +107,7 @@ function archived(q, filters = new URLSearchParams({subject:q.subject})) {
   const keyLabel=q.keyPage?link(pdf+'#page='+q.keyPage,'Compilation key page'): 'Compilation key pages';
   const declared = archiveSource(q);
   const ambiguous = archive.filter(item=>item.id===q.id).length>1;
+  const grading = historicalGrading(q,ambiguous,solution);
   const navigation = scheduled ? '' : `<div data-historical-nav>${archiveQuestionNavigation(q,filters)}</div>`;
   app.insertAdjacentHTML('beforeend',`
     ${navigation}
@@ -103,15 +126,19 @@ function archived(q, filters = new URLSearchParams({subject:q.subject})) {
     ${questionNote(id,scheduled)}
     <form id="historical-answer" class="card">
       <label>Your answer<textarea name="draft" rows="3" placeholder="Enter an option, number or written answer"></textarea></label>
-      <div class="actions"><button>Record attempt</button><button class="secondary" type="button" data-record="Skipped">Skip</button>
+      <div class="actions"><button>Check answer</button><button class="secondary" type="button" data-record="Skipped">Skip</button>
       <button class="secondary" type="button" data-bookmark aria-pressed="${Boolean(state.bookmarks[id])}">${state.bookmarks[id]?'Bookmarked':'Bookmark'}</button></div>
       <p role="status">${retry ? 'Retry in progress' : archiveStatus(q)}</p>
+      ${scheduled ? '<p data-review-message class="muted"></p>' : ''}
       ${hint && (!retry || scheduled) ? `<details data-review-hint><summary>Hint</summary><p>${escaped(hint)}</p></details>` : ''}
       <div data-key></div>
+      <div data-mistake-controls>${retry ? '' : mistakeTagField(id,archiveStatus(q))}</div>
     </form>
     ${scheduled ? `<p>${button('due','Back to Due for review',true)}</p>` : navigation}`);
   const form=app.querySelector('#historical-answer');
-  const review = trackReviewAttempt(id,form.querySelector('[data-review-hint]'),scheduled);
+  const panel=form.querySelector('[data-key]');
+  const feedback=form.querySelector('[role=status]');
+  const review = trackReviewAttempt(id,form.querySelector('[data-review-hint]'),scheduled,retry);
   form.elements.draft.value=retry ? '' : state.drafts[id] ?? state.attempts[id]?.answer ?? '';
   const track = () => {state.last=id;save();};
   const refreshNavigation = () => {
@@ -119,7 +146,6 @@ function archived(q, filters = new URLSearchParams({subject:q.subject})) {
   };
   form.elements.draft.oninput=()=>{state.drafts[id]=form.elements.draft.value;track();};
   const reveal = () => {
-    const panel=form.querySelector('[data-key]');
     if (!state.attempts[id]) return;
     const walkthrough = solution
       ? `<ol>${solution[1].map(step=>`<li>${escaped(step)}</li>`).join('')}</ol>`
@@ -131,26 +157,44 @@ function archived(q, filters = new URLSearchParams({subject:q.subject})) {
       : q.solutionPreviews ? q.key ? 'Extracted answer label: '+q.key+'. Check the worked scan for exact notation.' : 'See the answer in the worked scan or its compilation answer table.'
       : ambiguous ? 'The compilation repeats this question number. Match the source page to the key manually.'
       : q.key || 'A readable key entry was not extracted.';
-    panel.innerHTML=`${walkthrough ? `<details><summary>Worked solution</summary>${walkthrough}</details>` : '<p class="muted">Worked solution pending. The supplied key is available below.</p>'}
-      <details><summary>Check the compilation answer</summary><p>${escaped(key)}</p>
+    panel.innerHTML=solutionDisclosure(id,`
+      <p><strong>Compilation answer</strong> ${escaped(key)}</p>
+      ${walkthrough ? `<h3>Worked solution</h3>${walkthrough}` : '<p class="muted">Worked solution pending.</p>'}
       <p>${keyLabel}${q.keyPage!==declared.keyStart ? ' · '+link(pdf+'#page='+declared.keyStart,'First answer-key page') : ''}</p>
-      <p>The compilation key awaits verification against the official paper.</p></details>
-      <div class="actions"><button type="button" data-self="Correct" class="secondary">Mark correct</button><button type="button" data-self="Incorrect" class="secondary">Mark incorrect</button></div>`;
-    panel.querySelectorAll('[data-self]').forEach(btn=> btn.onclick=()=>record(btn.dataset.self,false));
+      ${grading ? '' : `<div class="actions"><button type="button" data-self="Correct" class="secondary">Mark correct</button><button type="button" data-self="Incorrect" class="secondary">Mark incorrect</button></div>`}`);
+  };
+  panel.onclick=event=>{
+    const self = event.target.closest('[data-self]');
+    if (self) record(self.dataset.self,false);
   };
   const record=(status,redraw=true)=>{
     const message = recordAttempt(id,status,form.elements.draft.value,review());
-    form.querySelector('[role=status]').textContent=message ? `${status}. ${message}` : status;
+    feedback.textContent=status === 'Attempted' ? 'Answer recorded. This question needs manual grading.' : status;
+    if (scheduled) form.querySelector('[data-review-message]').textContent=message;
+    form.querySelector('[data-mistake-controls]').innerHTML=mistakeTagField(id,status);
     refreshNavigation();
     if(redraw) reveal();
   };
   form.onsubmit=event=>{
     event.preventDefault();
-    if (!form.elements.draft.value.trim()) {
-      form.querySelector('[role=status]').textContent='Enter an answer or skip this question.';
+    const draft = form.elements.draft.value.trim();
+    if (!draft) {
+      feedback.textContent='Enter an answer or skip this question.';
       return;
     }
-    record('Attempted');
+    if (!grading) {
+      record('Attempted');
+      return;
+    }
+    const answer = grading.type === 'NAT' ? draft.replace(/−/g,'-') : draft.toUpperCase().split(/[\s,;]+/);
+    const valid = grading.type === 'NAT' || (answer.every(letter=>/^[A-D]$/.test(letter)) &&
+      (grading.type !== 'MCQ' || answer.length === 1) && new Set(answer).size === answer.length);
+    const result = valid ? grade(grading,answer) : null;
+    if (result === null) {
+      feedback.textContent=grading.type === 'NAT' ? 'Enter a number in the requested units.' : 'Enter the option letter or letters.';
+      return;
+    }
+    record(result ? 'Correct' : 'Incorrect');
   };
   form.querySelector('[data-record]').onclick=()=>record('Skipped');
   form.querySelector('[data-bookmark]').onclick=event=>{

@@ -59,3 +59,7 @@ textarea{display:block;width:min(100%,45rem);margin:.4rem 0 .8rem;border:1px sol
 .quiz-subjects label{margin:0}
 #quiz-setup input[type=number]{display:block;width:7rem;font:inherit;padding:.35rem .5rem;border:1px solid #8da69b;border-radius:.4rem}
 #progress-import input[type=file]{display:block;max-width:100%;margin:.4rem 0}
+.mistake-tag{display:block;margin:.8rem 0;color:var(--muted)}
+.mistake-tag select{margin-top:.3rem}
+.solution-disclosure{margin:.65rem 0}
+.solution-disclosure>div{margin-top:.75rem}
