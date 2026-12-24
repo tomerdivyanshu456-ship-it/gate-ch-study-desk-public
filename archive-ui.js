@@ -30,14 +30,17 @@ function historicalGrading(q,ambiguous,solution) {
 
 function archiveResults(filters) {
   const collection=filters.get('collection');
-  return archive.filter(q =>
+  const subject = filters.get('subject');
+  const topic = filters.get('topic');
+  const results = archive.filter(q =>
     (!collection || isTopicwise(q)===(collection==='topicwise')) &&
-    (!filters.get('subject') || q.subject === filters.get('subject')) &&
-    (!filters.get('topic') || q.topic === filters.get('topic') || q.tags?.includes(filters.get('topic'))) &&
+    (!subject || q.subject === subject) &&
+    matchesQuestionTopic(q, topic) &&
     (!filters.get('year') || (q.year ? String(q.year) : 'undated') === filters.get('year')) &&
     (!filters.get('type') || q.kind === filters.get('type')) &&
     (!filters.get('solution') || (filters.get('solution') === 'worked' ? hasHistoricalSolution(q) : !hasHistoricalSolution(q))) &&
     (!filters.get('status') || (filters.get('status')==='Bookmarked' ? state.bookmarks[archiveId(q)] : archiveStatus(q)===filters.get('status'))));
+  return subject === 'cre' ? results.sort(compareCreQuestions) : results;
 }
 
 function historicalQuestionPath(q, filters) {
@@ -78,13 +81,13 @@ function archiveView(filters) {
 
 function archiveQuestionNavigation(q, filters) {
   const list = archiveResults(filters);
-  const index = archive.indexOf(q);
-  const matching = new Set(list);
-  const before = archive.slice(0,index).filter(item => matching.has(item));
-  const previous = before.at(-1);
-  const next = list[before.length + Number(list.includes(q))];
+  const position = list.indexOf(q);
+  const index = position >= 0 ? position : archive.slice(0,archive.indexOf(q))
+    .filter(item => list.includes(item)).length;
+  const previous = list[index - 1];
+  const next = list[index + Number(position >= 0)];
   const back = new URLSearchParams(filters);
-  back.set('page', String(Math.floor(before.length / 30) + 1));
+  back.set('page', String(Math.floor(index / 30) + 1));
   return `<div class="actions archive-question-nav" aria-label="Historical question navigation">
     ${previous ? button(historicalQuestionPath(previous,filters),'Previous question',true) : ''}
     ${next ? button(historicalQuestionPath(next,filters),'Next question') : '<span class="muted">End of matching questions</span>'}

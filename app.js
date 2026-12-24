@@ -385,8 +385,70 @@ function select(name,label,options,filters) {
     ${options.map(([value,title]) => `<option value="${value}" ${String(value) === selected ? 'selected' : ''}>${title}</option>`).join('')}</select></label>`;
 }
 
+const creSyllabusTopics = syllabusNotes.cre.map(([name, keys]) => ({
+  id: 'cre-syllabus-' + keys[0], name, keys
+}));
+const otherCreTopic = {id: 'cre-syllabus-other', name: 'Additional CRE questions', keys: []};
+const creQuestionGroups = [...creSyllabusTopics, otherCreTopic];
+const creGroupById = new Map(creQuestionGroups.map((group, index) => [group.id, index]));
+const creGroupByTopic = new Map(creSyllabusTopics.flatMap((group, index) =>
+  group.keys.map(key => [key, index])));
+
+// Refine broad legacy tags where the question tests a different syllabus topic.
+const creTopicOverrides = {
+  'cre-archive-6-p7': 'mechanism',
+  'cre-archive-16-p17': 'mechanism',
+  'cre-archive-22-p23': 'mechanism',
+  'cre-archive-31-p32': 'mechanism',
+  'cre-archive-49-p50': 'mechanism',
+  'cre-archive-50-p51': 'mechanism',
+  'cre-archive-56-p57': 'mechanism',
+  'cre-archive-102-p103': 'mechanism',
+  'cre-archive-118-p119': 'mechanism',
+  'cre-archive-158-p159': 'mechanism',
+  'cre-archive-282-p284': 'mechanism',
+  'cre-book-1-6-p1': 'mechanism',
+  'cre-book-1-19-p3': 'mechanism',
+  'cre-book-1-49-p8': 'mechanism',
+  'cre-book-1-62-p11': 'mechanism',
+  'cre-archive-268-p270': 'tanks',
+  'cre-book-1-60-p10': 'tanks',
+  'cre-book-2-103-p33': 'tanks',
+  'cre-book-2-107-p34': 'tanks',
+  'cre-archive-223-p224': 'surface',
+  'cre-book-1-40-p6': 'surface',
+  '2026-2-31': 'stoich',
+  '2026-2-43': 'mechanism',
+};
+
+function creQuestionGroup(q) {
+  const id = q.subject ? archiveId(q) : q.id;
+  const topic = creTopicOverrides[id] ?? q.topic;
+  return creGroupByTopic.get(topic) ?? creGroupByTopic.get(q.tags?.find(tag => creGroupByTopic.has(tag)))
+    ?? creGroupById.get(otherCreTopic.id);
+}
+
+function matchesQuestionTopic(q, selected) {
+  if (!selected) return true;
+  if (creGroupById.has(selected)) {
+    const subject = q.subject ?? topics[q.topic]?.subject;
+    return subject === 'cre' && creQuestionGroup(q) === creGroupById.get(selected);
+  }
+  return q.topic === selected || q.tags?.includes(selected);
+}
+
+function compareCreQuestions(a, b) {
+  return creQuestionGroup(a) - creQuestionGroup(b);
+}
+
 function topicSelect(filters) {
   const subject = filters.get('subject');
+  const selected = filters.get('topic');
+  if (subject === 'cre' || (!subject && creGroupById.has(selected))) {
+    const options = creQuestionGroups.map(({id, name}) => [id, name]);
+    if (topics[selected]?.subject === 'cre') options.push([selected, topics[selected].name]);
+    return select('topic','Topic',options,filters);
+  }
   const options = Object.entries(topics)
     .filter(([, topic]) => !subject || topic.subject === subject)
     .map(([id, topic]) => [id, topic.name]);
@@ -396,7 +458,8 @@ function topicSelect(filters) {
 function clearMismatchedTopic(filters) {
   const subject = filters.get('subject');
   const topic = filters.get('topic');
-  if (subject && topic && topics[topic]?.subject !== subject) filters.delete('topic');
+  const topicSubject = creGroupById.has(topic) ? 'cre' : topics[topic]?.subject;
+  if (subject && topic && topicSubject !== subject) filters.delete('topic');
   return filters;
 }
 
@@ -537,15 +600,20 @@ function practice(filters,paperYear) {
     return;
   }
   const paper = Boolean(paperYear);
+  const subject = filters.get('subject');
+  const topic = filters.get('topic');
+  const status = filters.get('status');
   const set = questions.filter(q => {
     if (paper) return q.year === paperYear;
-    const topic = filters.get('topic'), subject = filters.get('subject'), status = filters.get('status');
-    return (!topic || q.topic === topic || q.tags.includes(topic)) &&
+    return matchesQuestionTopic(q, topic) &&
       (!subject || topics[q.topic].subject === subject || q.tags.some(tag => topics[tag].subject === subject)) &&
       (!filters.get('year') || q.year === Number(filters.get('year'))) &&
       (!filters.get('type') || q.type === filters.get('type')) &&
       (!status || (status === 'Bookmarked' ? state.bookmarks[q.id] : status === (state.attempts[q.id]?.status ?? 'Unattempted')));
-  }).sort((a,b) => b.year-a.year || a.no-b.no);
+  }).sort((a,b) => {
+    const groupOrder = !paper && subject === 'cre' ? compareCreQuestions(a,b) : 0;
+    return groupOrder || b.year-a.year || a.no-b.no;
+  });
   app.insertAdjacentHTML('beforeend',paper ?
     `<h1>${paperYear} CH</h1><p class="notice">${set.length} of 65 questions in master-paper order. MCQ errors lose one-third of the item’s marks. MSQ and NAT errors score zero.</p><p id="paper-score" role="status"></p>` :
     `<h1>Question practice</h1><p class="muted">Check your answer to see whether it is correct. You can reveal the answer and solution separately.</p>
