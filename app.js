@@ -385,68 +385,13 @@ function select(name,label,options,filters) {
     ${options.map(([value,title]) => `<option value="${value}" ${String(value) === selected ? 'selected' : ''}>${title}</option>`).join('')}</select></label>`;
 }
 
-const creSyllabusTopics = syllabusNotes.cre.map(([name, keys]) => ({
-  id: 'cre-syllabus-' + keys[0], name, keys
-}));
-const otherCreTopic = {id: 'cre-syllabus-other', name: 'Additional CRE questions', keys: []};
-const creQuestionGroups = [...creSyllabusTopics, otherCreTopic];
-const creGroupById = new Map(creQuestionGroups.map((group, index) => [group.id, index]));
-const creGroupByTopic = new Map(creSyllabusTopics.flatMap((group, index) =>
-  group.keys.map(key => [key, index])));
-
-// Refine broad legacy tags where the question tests a different syllabus topic.
-const creTopicOverrides = {
-  'cre-archive-6-p7': 'mechanism',
-  'cre-archive-16-p17': 'mechanism',
-  'cre-archive-22-p23': 'mechanism',
-  'cre-archive-31-p32': 'mechanism',
-  'cre-archive-49-p50': 'mechanism',
-  'cre-archive-50-p51': 'mechanism',
-  'cre-archive-56-p57': 'mechanism',
-  'cre-archive-102-p103': 'mechanism',
-  'cre-archive-118-p119': 'mechanism',
-  'cre-archive-158-p159': 'mechanism',
-  'cre-archive-282-p284': 'mechanism',
-  'cre-book-1-6-p1': 'mechanism',
-  'cre-book-1-19-p3': 'mechanism',
-  'cre-book-1-49-p8': 'mechanism',
-  'cre-book-1-62-p11': 'mechanism',
-  'cre-archive-268-p270': 'tanks',
-  'cre-book-1-60-p10': 'tanks',
-  'cre-book-2-103-p33': 'tanks',
-  'cre-book-2-107-p34': 'tanks',
-  'cre-archive-223-p224': 'surface',
-  'cre-book-1-40-p6': 'surface',
-  '2026-2-31': 'stoich',
-  '2026-2-43': 'mechanism',
-};
-
-function creQuestionGroup(q) {
-  const id = q.subject ? archiveId(q) : q.id;
-  const topic = creTopicOverrides[id] ?? q.topic;
-  return creGroupByTopic.get(topic) ?? creGroupByTopic.get(q.tags?.find(tag => creGroupByTopic.has(tag)))
-    ?? creGroupById.get(otherCreTopic.id);
-}
-
-function matchesQuestionTopic(q, selected) {
-  if (!selected) return true;
-  if (creGroupById.has(selected)) {
-    const subject = q.subject ?? topics[q.topic]?.subject;
-    return subject === 'cre' && creQuestionGroup(q) === creGroupById.get(selected);
-  }
-  return q.topic === selected || q.tags?.includes(selected);
-}
-
-function compareCreQuestions(a, b) {
-  return creQuestionGroup(a) - creQuestionGroup(b);
-}
-
 function topicSelect(filters) {
-  const subject = filters.get('subject');
   const selected = filters.get('topic');
-  if (subject === 'cre' || (!subject && creGroupById.has(selected))) {
-    const options = creQuestionGroups.map(({id, name}) => [id, name]);
-    if (topics[selected]?.subject === 'cre') options.push([selected, topics[selected].name]);
+  const subject = filters.get('subject') ?? syllabusGroupById.get(selected)?.subject;
+  const syllabus = questionSyllabi.get(subject);
+  if (syllabus) {
+    const options = syllabus.groups.map(({id, name}) => [id, name]);
+    if (topics[selected]?.subject === subject) options.push([selected, topics[selected].name]);
     return select('topic','Topic',options,filters);
   }
   const options = Object.entries(topics)
@@ -458,7 +403,7 @@ function topicSelect(filters) {
 function clearMismatchedTopic(filters) {
   const subject = filters.get('subject');
   const topic = filters.get('topic');
-  const topicSubject = creGroupById.has(topic) ? 'cre' : topics[topic]?.subject;
+  const topicSubject = syllabusGroupById.get(topic)?.subject ?? topics[topic]?.subject;
   if (subject && topic && topicSubject !== subject) filters.delete('topic');
   return filters;
 }
@@ -519,7 +464,7 @@ function readQuestionAnswer(form,q) {
   return q.type === 'NAT' ? data.get('answer') : data.getAll('answer');
 }
 
-function questionCard(q,paper,{retry = false,scheduled = false} = {}) {
+function questionCard(q,paper,{retry = false,scheduled = false,syllabusSubject} = {}) {
   const attempt = state.attempts[q.id];
   const emptyAnswer = q.type === 'NAT' ? '' : [];
   const choice = retry ? emptyAnswer : state.drafts[q.id] ?? attempt?.answer ?? emptyAnswer;
@@ -527,7 +472,7 @@ function questionCard(q,paper,{retry = false,scheduled = false} = {}) {
   entry.className = 'question';
   entry.id = 'q-'+q.id;
   entry.innerHTML = `<div class="eyebrow">${q.year} · Session ${q.session} · Q${q.no} · ${q.type} · ${q.marks} mark${q.marks === 1 ? '' : 's'} · Adaptation</div>
-    <h2>${topics[q.topic].name}</h2><p>${q.prompt}</p>
+    <h2>${syllabusSubject ? questionSyllabusGroup(q, syllabusSubject).name : topics[q.topic].name}</h2><p>${q.prompt}</p>
     ${q.figure ? `<img class="practice-figure" src="${escaped(q.figure.src)}" alt="${escaped(q.figure.alt)}" loading="lazy">` : ''}
     ${questionNote(q.id,scheduled)}
     ${paper ? '' : `<details data-review-hint><summary>Hint</summary><p>${q.hint}</p></details>`}
@@ -603,15 +548,16 @@ function practice(filters,paperYear) {
   const subject = filters.get('subject');
   const topic = filters.get('topic');
   const status = filters.get('status');
+  const syllabusSubject = !paper && questionSyllabi.has(subject) ? subject : undefined;
   const set = questions.filter(q => {
     if (paper) return q.year === paperYear;
     return matchesQuestionTopic(q, topic) &&
-      (!subject || topics[q.topic].subject === subject || q.tags.some(tag => topics[tag].subject === subject)) &&
+      (!subject || questionInSubject(q, subject)) &&
       (!filters.get('year') || q.year === Number(filters.get('year'))) &&
       (!filters.get('type') || q.type === filters.get('type')) &&
       (!status || (status === 'Bookmarked' ? state.bookmarks[q.id] : status === (state.attempts[q.id]?.status ?? 'Unattempted')));
   }).sort((a,b) => {
-    const groupOrder = !paper && subject === 'cre' ? compareCreQuestions(a,b) : 0;
+    const groupOrder = syllabusSubject ? compareSyllabusQuestions(a,b,syllabusSubject) : 0;
     return groupOrder || b.year-a.year || a.no-b.no;
   });
   app.insertAdjacentHTML('beforeend',paper ?
@@ -629,7 +575,7 @@ function practice(filters,paperYear) {
     const params = questionFilterParams(event.currentTarget);
     location.hash = 'practice'+(params.size ? '?'+params : '');
   };
-  set.forEach(q => app.append(questionCard(q,paper)));
+  set.forEach(q => app.append(questionCard(q,paper,{syllabusSubject})));
 }
 
 function render() {

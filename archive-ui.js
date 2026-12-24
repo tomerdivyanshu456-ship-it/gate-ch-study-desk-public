@@ -40,7 +40,7 @@ function archiveResults(filters) {
     (!filters.get('type') || q.kind === filters.get('type')) &&
     (!filters.get('solution') || (filters.get('solution') === 'worked' ? hasHistoricalSolution(q) : !hasHistoricalSolution(q))) &&
     (!filters.get('status') || (filters.get('status')==='Bookmarked' ? state.bookmarks[archiveId(q)] : archiveStatus(q)===filters.get('status'))));
-  return subject === 'cre' ? results.sort(compareCreQuestions) : results;
+  return questionSyllabi.has(subject) ? results.sort((a,b) => compareSyllabusQuestions(a,b,subject)) : results;
 }
 
 function historicalQuestionPath(q, filters) {
@@ -49,6 +49,8 @@ function historicalQuestionPath(q, filters) {
 
 function archiveView(filters) {
   const results = archiveResults(filters);
+  const subject = filters.get('subject');
+  const syllabusSubject = questionSyllabi.has(subject) ? subject : undefined;
   const page = Math.min(Math.max(1,Math.floor(Number(filters.get('page'))) || 1), Math.max(1,Math.ceil(results.length/30)));
   const go = n => {
     const next = new URLSearchParams(filters);
@@ -69,7 +71,7 @@ function archiveView(filters) {
     </form><p>${results.length} entries · ${results.filter(hasHistoricalSolution).length} with worked solutions · Page ${page} of ${Math.max(1,Math.ceil(results.length/30))}</p>
     <div class="actions">${page>1?button(go(page-1),'Previous page',true):''}${page*30<results.length?button(go(page+1),'Next page',true):''}</div>
     <ul class="archive-list">${results.slice((page-1)*30,page*30).map(q=>`<li>
-      <a href="#${historicalQuestionPath(q, filters)}">${q.year ?? 'Undated'} · Q${q.num} · ${topics[q.topic]?.name ?? 'Topic pending'}</a>
+      <a href="#${historicalQuestionPath(q, filters)}">${q.year ?? 'Undated'} · Q${q.num} · ${syllabusSubject ? questionSyllabusGroup(q, syllabusSubject).name : topics[q.topic]?.name ?? 'Topic pending'}</a>
       <div class="muted">${subjects[q.subject][0]} · ${q.kind} · ${archiveStatus(q)}${hasHistoricalSolution(q) ? ' · Worked solution' : ''}</div>
       <p>${escaped(q.prompt)}</p></li>`).join('')}</ul>
     <div class="actions">${page>1?button(go(page-1),'Previous page',true):''}${page*30<results.length?button(go(page+1),'Next page',true):''}</div>`);
