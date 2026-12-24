@@ -70,13 +70,13 @@ function archiveView(filters) {
     ${select('type','Format',['MCQ','MSQ','Numeric','Options','Open'].map(t=>[t,t]),filters)}
     ${select('solution','Solutions',[['worked','Worked solution available'],['pending','Worked solution pending']],filters)}
     ${select('status','Status',['Unattempted','Attempted','Correct','Incorrect','Skipped','Bookmarked'].map(t=>[t,t]),filters)}
-    </form><p>${results.length} entries · ${results.filter(hasHistoricalSolution).length} with worked solutions · Page ${page} of ${Math.max(1,Math.ceil(results.length/30))}</p>
+    </form><p>${results.length} entries · ${new Set(results.map(q=>studyQuestionKey(archiveId(q)))).size} after counting known counterparts once · ${results.filter(hasHistoricalSolution).length} with worked solutions · Page ${page} of ${Math.max(1,Math.ceil(results.length/30))}</p>
     <div class="actions">${page>1?button(go(page-1),'Previous page',true):''}${page*30<results.length?button(go(page+1),'Next page',true):''}</div>
     <ul class="archive-list">${results.slice((page-1)*30,page*30).map(q=>`<li>
       <a href="#${historicalQuestionPath(q, filters)}">${q.year ?? 'Undated'} · Q${q.num} · ${syllabusSubject ? questionSyllabusGroup(q, syllabusSubject).name : topics[q.topic]?.name ?? 'Topic pending'}</a>
       <div class="muted">${subjects[q.subject][0]} · ${q.kind} · ${archiveStatus(q)}${hasHistoricalSolution(q) ? ' · Worked solution' : ''}</div>
-      ${/^(?:See the original question|Open the original question image|GATE \d{4}$)/i.test(q.prompt) && (q.preview || q.previews?.length)
-        ? `<details><summary>Preview question scan</summary><img class="archive-page" loading="lazy" src="${escaped(q.preview ?? q.previews[0])}" alt="Scan of question ${escaped(q.num)}"></details>`
+      ${/^(?:See the original question|Open the original question image|GATE \d{4}$)/i.test(q.prompt) 
+        ? `<details><summary>Preview question scan</summary><img class="archive-page" loading="lazy" src="${escaped(q.preview ?? q.previews?.[0] ?? `pages/${q.subject}/${q.page}.jpg`)}" alt="Scan of question ${escaped(q.num)}"></details>`
         : `<p>${escaped(q.prompt)}</p>`}</li>`).join('')}</ul>
     <div class="actions">${page>1?button(go(page-1),'Previous page',true):''}${page*30<results.length?button(go(page+1),'Next page',true):''}</div>`);
   bindQuestionFilters('archive');
