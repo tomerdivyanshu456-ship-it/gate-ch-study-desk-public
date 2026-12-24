@@ -14,7 +14,7 @@ for (const [id,attempt] of Object.entries(state.attempts)) {
 }
 state.firstResults ??= earlierFirstResults(state);
 
-const reviewIntervals = [2,7];
+const reviewIntervals = [1,3,7,15,30];
 const dayMs = 24 * 60 * 60 * 1000;
 
 function queueReview(id,reason,now = Date.now()) {
@@ -375,7 +375,8 @@ function papers() {
       const s = source(year);
       const count = questions.filter(q => q.year === year).length;
       return `<article><h2>${year} · Session ${s.session}</h2><p>${count} of 65 questions adapted</p>
-        ${button('paper/'+year,count===65?'Open complete paper':'Open partial paper')}<p>${link(s.paper,'Original paper')} · ${link(s.key,'Official key')}</p></article>`;
+        ${button('paper/'+year,count===65?'Open complete paper':'Open partial paper')}
+        ${count===65 ? button('quiz?new=1&paper='+year,'Timed exam',true) : ''}<p>${link(s.paper,'Original paper')} · ${link(s.key,'Official key')}</p></article>`;
     }).join('')}</div>`;
 }
 
@@ -406,6 +407,27 @@ function clearMismatchedTopic(filters) {
   const topicSubject = syllabusGroupById.get(topic)?.subject ?? topics[topic]?.subject;
   if (subject && topic && topicSubject !== subject) filters.delete('topic');
   return filters;
+}
+
+function questionSearchField(filters) {
+  return `<label>Keyword <input type="search" name="q" value="${escaped(filters.get('q') ?? '')}" placeholder="Search questions"></label>
+    <button type="submit">Search</button>`;
+}
+
+function questionSearchMatches(q, query) {
+  const normalize = value => value.normalize('NFKD').replace(/\p{M}/gu,'').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim();
+  const text = normalize([q.prompt, topics[q.topic]?.name, q.subject && questionSyllabusGroup(q,q.subject).name].filter(Boolean).join(' '));
+  return normalize(query).split(' ').every(word => text.includes(word));
+}
+
+function bindQuestionFilters(route) {
+  const form = app.querySelector('.filters');
+  const apply = () => {
+    const params = questionFilterParams(form);
+    location.hash = route + (params.size ? '?' + params : '');
+  };
+  form.onchange = event => { if (event.target.name !== 'q') apply(); };
+  form.onsubmit = event => { event.preventDefault(); apply(); };
 }
 
 function questionFilterParams(form) {
@@ -552,6 +574,7 @@ function practice(filters,paperYear) {
   const set = questions.filter(q => {
     if (paper) return q.year === paperYear;
     return matchesQuestionTopic(q, topic) &&
+      (!filters.get('q') || questionSearchMatches(q, filters.get('q'))) &&
       (!subject || questionInSubject(q, subject)) &&
       (!filters.get('year') || q.year === Number(filters.get('year'))) &&
       (!filters.get('type') || q.type === filters.get('type')) &&
@@ -566,15 +589,24 @@ function practice(filters,paperYear) {
     <form class="filters">
       ${select('subject','Subject',Object.entries(subjects).map(([id,[name]]) => [id,name]),filters)}
       ${topicSelect(filters)}
+      ${questionSearchField(filters)}
       ${select('year','Year',[[2026,2026],[2025,2025]],filters)}
       ${select('type','Format',['MCQ','MSQ','NAT'].map(x => [x,x]),filters)}
       ${select('status','Status',['Unattempted','Correct','Incorrect','Skipped','Bookmarked'].map(x => [x,x]),filters)}
     </form><p>${set.length} matching question${set.length === 1 ? '' : 's'}</p>`);
   if (paper) updateScore(paperYear);
-  else app.querySelector('.filters').onchange = event => {
-    const params = questionFilterParams(event.currentTarget);
-    location.hash = 'practice'+(params.size ? '?'+params : '');
-  };
+  else {
+    bindQuestionFilters('practice');
+    const historical = new URLSearchParams();
+    for (const key of ['subject','topic','q']) {
+      const value = filters.get(key);
+      if (value) historical.set(key,value);
+    }
+    const count = archiveResults(historical).length;
+    if (historical.size && count) app.insertAdjacentHTML('beforeend',
+      `<p>${button('archive?'+historical,`Browse ${count} matching Historical Bank entries`,true)}</p>`);
+    if (!set.length) app.insertAdjacentHTML('beforeend','<p>Try clearing a filter, browsing the Historical Bank, or opening the <a href="#dashboard#coverage-drills">worked syllabus drills</a>.</p>');
+  }
   set.forEach(q => app.append(questionCard(q,paper,{syllabusSubject})));
 }
 
@@ -607,7 +639,7 @@ function render() {
     else if (page === 'notes') html = notesIndex();
     else if (page === 'review') html = reviewPage();
     else if (page === 'due') html = dueReviewPage(filters);
-    else if (page === 'dashboard') html = dashboardPage();
+    else if (page === 'dashboard') html = dashboardPage() + studyTools(filters);
     else if (page === 'papers') html = papers();
     else html = home();
     app.insertAdjacentHTML('beforeend',html);

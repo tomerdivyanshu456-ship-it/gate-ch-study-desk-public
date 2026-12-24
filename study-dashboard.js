@@ -6,13 +6,17 @@ const mistakeLabels = {
   concept:'Concept gap',
   setup:'Wrong setup',
   units:'Unit error',
-  calculation:'Calculation slip'
+  calculation:'Calculation slip',
+  formula:'Formula recall',
+  careless:'Careless error'
 };
 const mistakeActions = {
   concept:'Read the explanation and state when the method applies before retrying.',
   setup:'Sketch the system and write the governing balance before substituting numbers.',
   units:'Convert the givens to one unit system and check the dimensions of the answer.',
-  calculation:'Write the intermediate values and check the arithmetic before rounding.'
+  calculation:'Write the intermediate values and check the arithmetic before rounding.',
+  formula:'Recall the governing formula before opening the notes.',
+  careless:'Re-read the requested quantity, units and rounding before submitting.'
 };
 
 const studyQuestionKey = id => studyQuestions.get(id)?.q.counterpart ?? id;
@@ -164,4 +168,54 @@ function dashboardPage() {
     <section><h2>Mistake patterns</h2><p>Tag a missed or skipped question after grading it. Each tagged question counts once.</p>
     ${Object.values(counts).some(Boolean) ? `<ul>${Object.entries(counts).map(([id,count])=>`<li>${mistakeLabels[id]} · ${count}</li>`).join('')}</ul>` :
       '<p>No mistakes tagged yet.</p>'}</section>`;
+}
+
+function studyTools(filters) {
+  const subject = questionSyllabi.has(filters.get('subject')) ? filters.get('subject') : 'mass';
+  const {groups} = questionSyllabi.get(subject);
+  const groupFor = q => questionSyllabusGroup(q,subject);
+  const historical = archive.filter(q=>q.subject===subject);
+  const official = questions.filter(q=>topics[q.topic].subject===subject);
+  const statuses = new Map();
+  const bookmarked = new Set();
+  for (const q of [...historical,...official]) {
+    const id = q.subject ? archiveId(q) : q.id;
+    const key = studyQuestionKey(id);
+    const status = state.attempts[id]?.status ?? state.retryResults[key]?.status ?? state.firstResults[key]?.status;
+    const known = statuses.get(key) ?? new Set();
+    if (status) known.add(status);
+    statuses.set(key,known);
+    if (state.bookmarks[id]) bookmarked.add(key);
+  }
+  const progress = groups.map(group=>{
+    const entries = historical.filter(q=>groupFor(q)===group);
+    const recent = official.filter(q=>groupFor(q)===group);
+    const ids = [...new Set([...entries.map(q=>studyQuestionKey(archiveId(q))),...recent.map(q=>q.id)])];
+    const solved = ids.filter(id=>statuses.get(id)?.has('Correct')).length;
+    const incorrect = ids.filter(id=>statuses.get(id)?.has('Incorrect') && !statuses.get(id).has('Correct')).length;
+    const marks = year=>recent.filter(q=>q.year===year).reduce((sum,q)=>sum+q.marks,0);
+    return {group,solved,incorrect,remaining:ids.length-solved,bookmarks:ids.filter(id=>bookmarked.has(id)).length,
+      historical:new Set(entries.map(q=>studyQuestionKey(archiveId(q)))).size,marks25:marks(2025),marks26:marks(2026)};
+  });
+  const focus = progress.filter(row=>row.remaining).sort((a,b)=>b.incorrect-a.incorrect || b.marks26+b.marks25-a.marks26-a.marks25 || b.remaining-a.remaining)[0];
+  const formulaCards = Object.entries(topics).filter(([,topic])=>topic.subject===subject && topic.formula);
+  return `<section><h2>Syllabus progress and PYQ weightage</h2>
+    <p>${Object.entries(subjects).map(([id,[name]])=>button('dashboard?subject='+id,name,id!==subject)).join(' ')}</p>
+    <p>Historical counts use known counterpart links. Marks are from the 2025 Session 7 and 2026 Session 2 papers.</p>
+    <div class="table-wrap"><table><thead><tr><th>Topic</th><th>Solved</th><th>Remaining</th><th>Incorrect</th><th>Bookmarked</th><th>Historical PYQs</th><th>2025 marks</th><th>2026 marks</th></tr></thead>
+    <tbody>${progress.map(({group,solved,remaining,incorrect,bookmarks,historical,marks25,marks26})=>`<tr>
+      <th scope="row"><a href="#archive?subject=${subject}&topic=${group.id}">${escaped(group.name)}</a></th>
+      <td>${solved}</td><td>${remaining}</td><td>${incorrect}</td><td>${bookmarks}</td><td>${historical}</td><td>${marks25}</td><td>${marks26}</td></tr>`).join('')}</tbody></table></div>
+    </section>
+    <section><h2>Today’s study plan</h2>
+      <ol><li>${button('due','Complete due reviews',true)}</li>
+      ${focus ? `<li>Work on ${escaped(focus.group.name)}. Aim to solve ${Math.min(5,focus.remaining)} remaining questions.
+        ${button('archive?subject='+subject+'&topic='+focus.group.id,'Historical Bank',true)}
+        ${button('practice?subject='+subject+'&topic='+focus.group.id,'Practice',true)}</li>` : ''}
+      <li>${button('review','Revisit your mistake notebook',true)}</li></ol>
+    </section>
+    <section id="coverage-drills"><h2>Worked syllabus drills</h2><p>Original exercises for topics with no assigned PYQs.</p><article><h3>Use of tie components</h3><p>A feed of 100 kg/h contains 12 wt% inert solids. All solids leave in a product containing 30 wt% solids. Find the product flow.</p><details><summary>Worked answer</summary><p>40 kg/h. The solids balance is 100 × 0.12 = 0.30 × product flow.</p></details></article><article><h3>Inviscid flows and Euler equation</h3><p>Horizontal inviscid water flow accelerates from 2 to 4 m/s along a streamline. For a density of 1,000 kg/m³, find the static pressure drop.</p><details><summary>Worked answer</summary><p>6 kPa. Integrate Euler’s equation along the streamline at fixed elevation to obtain Δp = ρ(4² − 2²)/2.</p></details></article><article><h3>Equation of energy</h3><p>A 2 kg/s stream with heat capacity 4 kJ/(kg·K) is heated by 40 kW at steady state. Neglect shaft work and changes in kinetic and potential energy. Find the temperature rise.</p><details><summary>Worked answer</summary><p>5 K. The steady-flow energy balance gives ΔT = 40/(2 × 4).</p></details></article><article><h3>State-space models</h3><p>A first-order system obeys 3 dx/dt + x = 2u and y = x. Find A, B, C and D in the standard state-space form.</p><details><summary>Worked answer</summary><p>A = −1/3, B = 2/3, C = 1, D = 0. Divide the differential equation by 3.</p></details></article><article><h3>Batch plant scheduling</h3><p>Three batches each require 2 h in reactor A followed by 3 h in reactor B. Each reactor handles one batch at a time. With unlimited intermediate storage and negligible transfer time, find the earliest completion time.</p><details><summary>Worked answer</summary><p>11 h. A releases batches at hours 2, 4 and 6. B runs them in the intervals 2–5, 5–8 and 8–11.</p></details></article></section>
+    <section><h2>Formula recall</h2><p>Recall the formula from the topic name, then reveal it to check your answer.</p>
+      ${formulaCards.map(([id,topic])=>`<details><summary>${escaped(topic.name)}</summary><p class="formula">${topic.formula}</p>${button('topic/'+id,'Open notes',true)}</details>`).join('')}
+    </section>`;
 }

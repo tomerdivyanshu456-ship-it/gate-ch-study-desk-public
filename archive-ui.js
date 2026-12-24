@@ -28,7 +28,7 @@ function historicalGrading(q,ambiguous,solution) {
   return null;
 }
 
-function archiveResults(filters) {
+function archiveResults(filters, currentQuestion) {
   const collection=filters.get('collection');
   const subject = filters.get('subject');
   const topic = filters.get('topic');
@@ -39,7 +39,8 @@ function archiveResults(filters) {
     (!filters.get('year') || (q.year ? String(q.year) : 'undated') === filters.get('year')) &&
     (!filters.get('type') || q.kind === filters.get('type')) &&
     (!filters.get('solution') || (filters.get('solution') === 'worked' ? hasHistoricalSolution(q) : !hasHistoricalSolution(q))) &&
-    (!filters.get('status') || (filters.get('status')==='Bookmarked' ? state.bookmarks[archiveId(q)] : archiveStatus(q)===filters.get('status'))));
+    (!filters.get('q') || questionSearchMatches(q, filters.get('q'))) &&
+    (q === currentQuestion || !filters.get('status') || (filters.get('status')==='Bookmarked' ? state.bookmarks[archiveId(q)] : archiveStatus(q)===filters.get('status'))));
   return questionSyllabi.has(subject) ? results.sort((a,b) => compareSyllabusQuestions(a,b,subject)) : results;
 }
 
@@ -64,6 +65,7 @@ function archiveView(filters) {
     ${select('subject','Subject',Object.entries(subjects).map(([id,[name]])=>[id,name]),filters)}
     ${select('collection','Collection',[['topicwise','GATE Academy topicwise PDF'],['individual','Separate subject PDFs']],filters)}
     ${topicSelect(filters)}
+    ${questionSearchField(filters)}
     ${select('year','Year',[...years.map(y=>[y,y]),['undated','Undated']],filters)}
     ${select('type','Format',['MCQ','MSQ','Numeric','Options','Open'].map(t=>[t,t]),filters)}
     ${select('solution','Solutions',[['worked','Worked solution available'],['pending','Worked solution pending']],filters)}
@@ -73,23 +75,20 @@ function archiveView(filters) {
     <ul class="archive-list">${results.slice((page-1)*30,page*30).map(q=>`<li>
       <a href="#${historicalQuestionPath(q, filters)}">${q.year ?? 'Undated'} · Q${q.num} · ${syllabusSubject ? questionSyllabusGroup(q, syllabusSubject).name : topics[q.topic]?.name ?? 'Topic pending'}</a>
       <div class="muted">${subjects[q.subject][0]} · ${q.kind} · ${archiveStatus(q)}${hasHistoricalSolution(q) ? ' · Worked solution' : ''}</div>
-      <p>${escaped(q.prompt)}</p></li>`).join('')}</ul>
+      ${/^(?:See the original question|Open the original question image|GATE \d{4}$)/i.test(q.prompt) && (q.preview || q.previews?.length)
+        ? `<details><summary>Preview question scan</summary><img class="archive-page" loading="lazy" src="${escaped(q.preview ?? q.previews[0])}" alt="Scan of question ${escaped(q.num)}"></details>`
+        : `<p>${escaped(q.prompt)}</p>`}</li>`).join('')}</ul>
     <div class="actions">${page>1?button(go(page-1),'Previous page',true):''}${page*30<results.length?button(go(page+1),'Next page',true):''}</div>`);
-  app.querySelector('.filters').onchange = event => {
-    const params=questionFilterParams(event.currentTarget);
-    location.hash='archive?'+params;
-  };
+  bindQuestionFilters('archive');
 }
 
 function archiveQuestionNavigation(q, filters) {
-  const list = archiveResults(filters);
-  const position = list.indexOf(q);
-  const index = position >= 0 ? position : archive.slice(0,archive.indexOf(q))
-    .filter(item => list.includes(item)).length;
+  const list = archiveResults(filters, q);
+  const index = list.indexOf(q);
   const previous = list[index - 1];
-  const next = list[index + Number(position >= 0)];
+  const next = list[index + 1];
   const back = new URLSearchParams(filters);
-  back.set('page', String(Math.floor(index / 30) + 1));
+  back.set('page', String(Math.floor(Math.max(0,index) / 30) + 1));
   return `<div class="actions archive-question-nav" aria-label="Historical question navigation">
     ${previous ? button(historicalQuestionPath(previous,filters),'Previous question',true) : ''}
     ${next ? button(historicalQuestionPath(next,filters),'Next question') : '<span class="muted">End of matching questions</span>'}
