@@ -90,6 +90,7 @@ function archiveQuestionNavigation(q, filters) {
   const back = new URLSearchParams(filters);
   back.set('page', String(Math.floor(Math.max(0,index) / 30) + 1));
   return `<div class="actions archive-question-nav" aria-label="Historical question navigation">
+    ${index >= 0 ? `<strong role="status">Question ${index + 1} of ${list.length}</strong>` : ''}
     ${previous ? button(historicalQuestionPath(previous,filters),'Previous question',true) : ''}
     ${next ? button(historicalQuestionPath(next,filters),'Next question') : '<span class="muted">End of matching questions</span>'}
     ${button('archive?'+back,'Back to results',true)}</div>`;
