@@ -176,6 +176,7 @@ function quizView(params) {
         <div class="actions">
           <button type="button" class="secondary" data-quiz-step="-1" ${quiz.index===0 ? 'disabled' : ''}>Previous</button>
           <button type="button" data-quiz-step="1" ${quiz.index===quiz.ids.length-1 ? 'disabled' : ''}>Next</button>
+          ${manualAttemptButton(q.id)}
           <button type="button" class="secondary" data-quiz-finish>Finish and grade</button>
         </div>
       </form></article>`);
@@ -202,6 +203,7 @@ function quizView(params) {
       render();
     };
   }
+  bindManualAttempt(form, () => recordAttempt(q.id,'Attempted',state.drafts[q.id] ?? (q.type==='NAT' ? '' : [])));
   form.oninput = saveAnswer;
   form.onsubmit = event => event.preventDefault();
   for (const control of form.querySelectorAll('[data-quiz-step]')) {

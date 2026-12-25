@@ -131,6 +131,7 @@ function archived(q, filters = new URLSearchParams({subject:q.subject})) {
     <form id="historical-answer" class="card">
       <label>Your answer<textarea name="draft" rows="3" placeholder="Enter an option, number or written answer"></textarea></label>
       <div class="actions"><button>Check answer</button><button class="secondary" type="button" data-record="Skipped">Skip</button>
+      ${manualAttemptButton(id)}
       <button class="secondary" type="button" data-bookmark aria-pressed="${Boolean(state.bookmarks[id])}">${state.bookmarks[id]?'Bookmarked':'Bookmark'}</button></div>
       <p role="status">${retry ? 'Retry in progress' : archiveStatus(q)}</p>
       ${scheduled ? '<p data-review-message class="muted"></p>' : ''}
@@ -171,9 +172,11 @@ function archived(q, filters = new URLSearchParams({subject:q.subject})) {
     const self = event.target.closest('[data-self]');
     if (self) record(self.dataset.self,false);
   };
-  const record=(status,redraw=true)=>{
+  const record=(status,redraw=true,manual=false)=>{
     const message = recordAttempt(id,status,form.elements.draft.value,review());
-    feedback.textContent=status === 'Attempted' ? 'Answer recorded. This question needs manual grading.' : status;
+    form.querySelector('[data-mark-attempted]').disabled = status !== 'Skipped';
+    form.querySelector('[data-mark-attempted]').textContent = status === 'Attempted' ? 'Attempt recorded' : 'Mark attempted';
+    feedback.textContent=manual ? 'Attempted' : status === 'Attempted' ? 'Answer recorded. This question needs manual grading.' : status;
     if (scheduled) form.querySelector('[data-review-message]').textContent=message;
     form.querySelector('[data-mistake-controls]').innerHTML=mistakeTagField(id,status);
     refreshNavigation();
@@ -200,6 +203,7 @@ function archived(q, filters = new URLSearchParams({subject:q.subject})) {
     }
     record(result ? 'Correct' : 'Incorrect');
   };
+  bindManualAttempt(form, () => record('Attempted',true,true));
   form.querySelector('[data-record]').onclick=()=>record('Skipped');
   form.querySelector('[data-bookmark]').onclick=event=>{
     state.bookmarks[id]=!state.bookmarks[id];

@@ -66,6 +66,20 @@ function trackReviewAttempt(id,hint,scheduled,retry) {
   };
 }
 
+function manualAttemptButton(id) {
+  const status = state.attempts[id]?.status;
+  return `<button type="button" class="secondary" data-mark-attempted ${status && status !== 'Skipped' ? 'disabled' : ''}>Mark attempted</button>`;
+}
+
+function bindManualAttempt(form, mark) {
+  const control = form.querySelector('[data-mark-attempted]');
+  control.onclick = () => {
+    mark();
+    control.disabled = true;
+    control.textContent = 'Attempt recorded';
+  };
+}
+
 function recordAttempt(id, status, answer, review = {}) {
   const previous = state.attempts[id];
   const assisted = Boolean(review.assisted || (previous?.status === 'Attempted' && previous.assisted));
@@ -500,6 +514,7 @@ function questionCard(q,paper,{retry = false,scheduled = false,syllabusSubject} 
     ${paper ? '' : `<details data-review-hint><summary>Hint</summary><p>${q.hint}</p></details>`}
     <form>${answerFields(q,choice)}
     <div class="actions"><button>Check answer</button><button class="secondary" type="button" data-action="skip">Skip</button>
+    ${manualAttemptButton(q.id)}
     <button class="secondary" type="button" data-action="bookmark" aria-pressed="${Boolean(state.bookmarks[q.id])}">${state.bookmarks[q.id] ? 'Bookmarked' : 'Bookmark'}</button></div>
     <p data-feedback role="status">${retry ? 'Retry in progress' : attempt?.status ?? 'Unattempted'}</p>
     ${scheduled ? '<p data-review-message class="muted"></p>' : ''}</form>
@@ -520,6 +535,8 @@ function questionCard(q,paper,{retry = false,scheduled = false,syllabusSubject} 
   };
   const record = (status,response) => {
     const message = recordAttempt(q.id,status,response,review());
+    form.querySelector('[data-mark-attempted]').disabled = status !== 'Skipped';
+    form.querySelector('[data-mark-attempted]').textContent = status === 'Attempted' ? 'Attempt recorded' : 'Mark attempted';
     entry.querySelector('[data-feedback]').textContent = status;
     if (scheduled) entry.querySelector('[data-review-message]').textContent = message;
     reveal();
@@ -536,6 +553,7 @@ function questionCard(q,paper,{retry = false,scheduled = false,syllabusSubject} 
     }
     record(result ? 'Correct' : 'Incorrect',response);
   });
+  bindManualAttempt(form, () => record('Attempted',answer()));
   entry.querySelector('[data-action=skip]').onclick = () => record('Skipped',answer());
   entry.querySelector('[data-action=bookmark]').onclick = event => {
     const active = !state.bookmarks[q.id];
@@ -592,7 +610,7 @@ function practice(filters,paperYear) {
       ${questionSearchField(filters)}
       ${select('year','Year',[[2026,2026],[2025,2025]],filters)}
       ${select('type','Format',['MCQ','MSQ','NAT'].map(x => [x,x]),filters)}
-      ${select('status','Status',['Unattempted','Correct','Incorrect','Skipped','Bookmarked'].map(x => [x,x]),filters)}
+      ${select('status','Status',['Unattempted','Attempted','Correct','Incorrect','Skipped','Bookmarked'].map(x => [x,x]),filters)}
     </form><p>${set.length} matching question${set.length === 1 ? '' : 's'}</p>`);
   if (paper) updateScore(paperYear);
   else {
