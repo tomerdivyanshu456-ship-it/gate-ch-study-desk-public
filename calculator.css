@@ -1,0 +1,28 @@
+#scientific-pad {
+  position:fixed; top:5vh; right:2vw; z-index:1000;
+  width:min(580px,96vw); max-height:92dvh; overflow:auto;
+  box-sizing:border-box; background:#f3f7f6; border:1px solid #8da69b;
+  border-radius:14px; box-shadow:0 12px 42px #132e3040; padding:10px;
+  color:#143f3b; font:14px system-ui,sans-serif;
+}
+#scientific-pad button {
+  padding:0; min-width:0; min-height:38px; border:1px solid #bbcdc9;
+  border-radius:6px; background:white; color:#143f3b; font:600 14px system-ui;
+}
+#scientific-pad .pad-title {display:flex; align-items:center; justify-content:space-between; cursor:move; touch-action:none; user-select:none}
+#scientific-pad .pad-title button {width:36px; font-size:20px}
+#scientific-pad .pad-screen {background:#123c37; color:white; padding:10px; border-radius:8px; margin:8px 0; text-align:right}
+#scientific-pad output,#scientific-pad small {display:block; overflow-wrap:anywhere; font-family:monospace}
+#scientific-pad output {font-size:24px}
+#scientific-pad small {color:#b1e4d4; white-space:pre-wrap}
+#scientific-pad .pad-keys {display:grid; grid-template-columns:repeat(10,minmax(0,1fr)); gap:4px}
+#scientific-pad button:is([data-key="="],[aria-pressed=true]) {background:#006657;color:white}
+#scientific-pad button[data-key="AC"] {background:#fee6da;color:#9d3611}
+#scientific-pad button:hover {outline:2px solid #159783}
+#scientific-pad .pad-extra {display:flex; gap:6px; align-items:center; font-size:12px; margin-top:5px}
+#scientific-pad .pad-extra button {width:48px}
+@media(max-width:530px) {
+  #scientific-pad {top:3vh; padding:6px}
+  #scientific-pad .pad-keys {grid-template-columns:repeat(5,minmax(0,1fr))}
+  #scientific-pad button {min-height:32px; font-size:12px}
+}

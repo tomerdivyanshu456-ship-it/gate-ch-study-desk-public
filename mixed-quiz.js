@@ -170,6 +170,7 @@ function quizView(params) {
     <nav class="actions" aria-label="Question palette">${quiz.ids.map((id,index)=>`<button type="button" class="secondary" data-quiz-jump="${index}" ${index===quiz.index ? 'aria-current="step"' : ''} aria-label="Question ${index+1}${quiz.answers[id]?.length ? ', answered' : ''}">${index+1}${quiz.answers[id]?.length ? ' ✓' : ''}</button>`).join('')}</nav>
     <p>Question ${quiz.index+1} of ${quiz.ids.length} · <span data-quiz-answered></span> answered · <strong data-quiz-clock aria-label="Time remaining"></strong> remaining</p>
     <article class="question"><p class="eyebrow">${q.type} · ${q.marks} mark${q.marks===1 ? '' : 's'}</p>
+    <button type="button" class="secondary" data-calculator aria-controls="scientific-pad">Calculator</button>
       <h2>Question ${quiz.index+1}</h2><p>${q.prompt}</p>
       ${q.figure ? `<img class="practice-figure" src="${escaped(q.figure.src)}" alt="${escaped(q.figure.alt)}">` : ''}
       <form id="quiz-answer">${answerFields(q,answer)}

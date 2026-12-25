@@ -510,6 +510,7 @@ function questionCard(q,paper,{retry = false,scheduled = false,syllabusSubject} 
   entry.innerHTML = `<div class="eyebrow">${q.year} · Session ${q.session} · Q${q.no} · ${q.type} · ${q.marks} mark${q.marks === 1 ? '' : 's'} · Adaptation</div>
     <h2>${syllabusSubject ? questionSyllabusGroup(q, syllabusSubject).name : topics[q.topic].name}</h2><p>${q.prompt}</p>
     ${q.figure ? `<img class="practice-figure" src="${escaped(q.figure.src)}" alt="${escaped(q.figure.alt)}" loading="lazy">` : ''}
+    <button type="button" class="secondary" data-calculator aria-controls="scientific-pad">Calculator</button>
     ${questionNote(q.id,scheduled)}
     ${paper ? '' : `<details data-review-hint><summary>Hint</summary><p>${q.hint}</p></details>`}
     <form>${answerFields(q,choice)}

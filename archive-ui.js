@@ -117,6 +117,7 @@ function archived(q, filters = new URLSearchParams({subject:q.subject})) {
     ${navigation}
     ${retry ? `<p>${scheduled ? button('due','Back to Due for review',true) : button('review','Back to Review mistakes',true)}</p>` : ''}
     <div class="eyebrow">${subjects[q.subject][0]} · ${q.year??'Undated bank'} · ${q.kind}${q.marks ? ' · '+q.marks+(q.marks===1?' mark':' marks') : ''}</div>
+    <button type="button" class="secondary" data-calculator aria-controls="scientific-pad">Calculator</button>
     <h1>Compilation question ${q.num}</h1>
     <p>${q.sourcePage ? 'Supplied scan page '+q.sourcePage : 'PDF page '+q.page}${q.page===q.end?'':' onward'} · ${topics[q.topic]?`<a href="#lesson/${q.topic}">${topics[q.topic].name}</a>`:'Topic pending'}</p>
     <div class="actions">${link(questionLink,'Open original question page')}${q.page!==q.end && !q.restoredQuestion ? ' '+link(archiveFile(q)+'#page='+q.end,'Open continuation page') : ''}</div>
@@ -131,6 +132,7 @@ function archived(q, filters = new URLSearchParams({subject:q.subject})) {
     <form id="historical-answer" class="card">
       <label>Your answer<textarea name="draft" rows="3" placeholder="Enter an option, number or written answer"></textarea></label>
       <div class="actions"><button>Check answer</button><button class="secondary" type="button" data-record="Skipped">Skip</button>
+      <button type="button" class="secondary" data-calculator aria-controls="scientific-pad">Calculator</button>
       ${manualAttemptButton(id)}
       <button class="secondary" type="button" data-bookmark aria-pressed="${Boolean(state.bookmarks[id])}">${state.bookmarks[id]?'Bookmarked':'Bookmark'}</button></div>
       <p role="status">${retry ? 'Retry in progress' : archiveStatus(q)}</p>
